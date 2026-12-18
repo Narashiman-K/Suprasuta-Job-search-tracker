@@ -75,6 +75,12 @@ const server = http.createServer(async (req, res) => {
   if (!['localhost', '127.0.0.1'].includes(host)) { res.writeHead(403).end('Local only'); return; } // blocks DNS-rebinding
   const u = new URL(req.url, 'http://x'); const c = await conf();
   const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  if (u.pathname === '/ping') { // the only open route: name and version, so the landing page can tell the helper is running
+    const o = req.headers.origin, ok = o && (c.allowedOrigins || []).concat(['https://suprasuta-job-search.vercel.app']).includes(o);
+    const h = { 'content-type': 'application/json', 'cache-control': 'no-store', ...(ok ? { 'access-control-allow-origin': o, 'access-control-allow-private-network': 'true', vary: 'Origin' } : {}) };
+    if (req.method === 'OPTIONS') { res.writeHead(204, { ...h, 'access-control-allow-methods': 'GET' }); res.end(); return; }
+    res.writeHead(200, h); res.end(JSON.stringify({ app: 'suprasuta-job-helper', version: '0.1.0', port: PORT })); return;
+  }
   try {
     if (u.pathname.startsWith('/api/')) {
       const origin = req.headers.origin;
@@ -91,4 +97,14 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(data);
   } catch (e) { send(e.code === 401 ? 401 : 400, { error: e.message }); }
 });
-server.listen(PORT, '127.0.0.1', () => console.log(`Suprasuta Job Search & Tracker running at http://localhost:${PORT}`));
+import { spawn } from 'node:child_process';
+function openBrowser(url) {
+  if (process.env.SUPRASUTA_NO_OPEN) return;
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]];
+  try { spawn(cmd, args, { stdio: 'ignore', detached: true }).unref(); } catch {}
+}
+server.on('error', async (e) => { // already running: just bring the page up instead of failing
+  if (e.code === 'EADDRINUSE') { const ok = await fetch(`http://127.0.0.1:${PORT}/ping`).then((r) => r.json()).then((j) => j.app === 'suprasuta-job-helper').catch(() => false); if (ok) { openBrowser(`http://localhost:${PORT}`); process.exit(0); } }
+  console.error(e.message); process.exit(1);
+});
+server.listen(PORT, '127.0.0.1', () => { console.log(`Suprasuta Job Search & Tracker running at http://localhost:${PORT}`); openBrowser(`http://localhost:${PORT}`); });

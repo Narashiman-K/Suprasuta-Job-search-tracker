@@ -1,0 +1,26 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Suprasuta Job Search & Tracker</title><meta name="description" content="Find roles, score them, make a tailored CV and cover letter, apply yourself, and track every reply. Your data stays on your own computer or cloud drive.">
+<link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="landing.css"></head><body><div class="wrap">
+<header><b>Suprasuta Job Search & Tracker</b><a href="#how">How it works</a><a href="#privacy">Your data</a><a href="privacy.html">Privacy</a></header>
+<h1>One calm place for your whole job search.</h1>
+<p class="lead">Search job boards and company career pages together, see which roles fit you, get a tailored CV and cover letter for the ones you pick, apply on the company's own page, and keep track of every reply.</p>
+<div class="cta"><a class="btn primary" id="open" href="http://localhost:4783">Open my app</a><a class="btn ghost off" id="dl" href="#">Download for Windows or Mac (coming soon)</a><span class="status"><span class="dot" id="dot"></span><span id="st">Checking for the app on this computer...</span></span></div>
+<h2 id="how">How it works</h2>
+<div class="steps">
+<div class="card el-fire lift"><h3>1. Install the helper</h3><p>A small app on your own computer. It does the searching and writing, so nothing private ever passes through our servers.</p></div>
+<div class="card el-air lift"><h3>2. Tell it about you</h3><p>Write a short facts file and paste your current CV. Add an AI key of your choice. The app checks it and sets itself up.</p></div>
+<div class="card el-earth lift"><h3>3. Search and score</h3><p>One button searches many sources. Another scores each role against your facts and says why.</p></div>
+<div class="card el-water lift"><h3>4. Apply and track</h3><p>Make a CV and cover letter for a role, apply yourself, then set the status. Replies and silences are tracked for you.</p></div></div>
+<h2 id="privacy">Your data stays yours</h2>
+<div class="points">
+<div class="card el-earth"><h3>Saved where you choose</h3><p>A folder on your computer, or your own Google Drive, OneDrive, Azure, AWS or Google Cloud storage. Nobody else sees it.</p></div>
+<div class="card el-air"><h3>Keys stay encrypted</h3><p>Your AI keys are encrypted on your computer and sent only to the AI company you picked. Never to this website.</p></div>
+<div class="card el-fire"><h3>You press Apply</h3><p>The app never submits an application for you and never makes up experience. It uses only the facts you give it.</p></div>
+<div class="card el-water"><h3>Any AI you like</h3><p>ChatGPT, Gemini, Claude, Grok, DeepSeek, OpenRouter, Cloudflare, Ollama on your own computer, and more. If one runs out, it moves to the next.</p></div></div>
+<footer>A Suprasuta product. <a href="privacy.html">Privacy</a> · <a href="terms.html">Terms and disclaimer</a> · <a href="https://github.com/Narashiman-K/Suprasuta-Job-search-tracker">Source on GitHub</a></footer></div>
+<script>
+(async()=>{const dot=document.getElementById('dot'),st=document.getElementById('st');
+try{const r=await fetch('http://localhost:4783/ping',{cache:'no-store'});const j=await r.json();if(j.app==='suprasuta-job-helper'){dot.classList.add('on');st.textContent='Connected to the app on this computer.';try{localStorage.setItem('sjt-connected','1')}catch{}return}}catch{}
+let seen=false;try{seen=localStorage.getItem('sjt-connected')==='1'}catch{}
+st.textContent=seen?'The app is installed but not running. Start "Suprasuta Job Search" from your Start menu or Applications, then press Open my app.':'The app is not running on this computer yet.'})();
+</script></body></html>
