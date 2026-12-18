@@ -23,3 +23,18 @@ Repo: https://github.com/Narashiman-K/Suprasuta-Job-search-tracker
 ## Theme
 
 `theme/suprasuta-theme.css` carries the Suprasuta look, taken from the Astrology app's rashi cards: element colours, lit card gradients, saffron and indigo glow, night-sky dark mode.
+
+## Setup guides
+
+For users (storage):
+- [Azure Blob Storage](docs/setup-azure-blob.md)
+- [AWS S3](docs/setup-aws-s3.md)
+- [Google Cloud Storage](docs/setup-google-cloud-storage.md)
+
+For the developer (one-time app registrations, needed before the Drive and OneDrive buttons can work):
+- [Google Drive app registration](docs/setup-google-drive-app-registration.md)
+- [OneDrive app registration](docs/setup-microsoft-onedrive-app-registration.md)
+
+## Deploying the landing page
+
+Create a Vercel project from this repo with **Root Directory** set to `web/landing`. No build command. The custom domain is jobs.suprasuta.in.

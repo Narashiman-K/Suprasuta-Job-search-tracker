@@ -6,6 +6,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { makeStorage } from './storage.js';
+import { testStorage } from './cloud.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull } from './ai.js';
 import { runSearch } from './search.js';
@@ -27,7 +28,9 @@ async function keysSave() { await S.st.write('keys.enc', encrypt({ keys: S.keys 
 async function openProfile(c, id, pass) {
   const p = c.profiles.find((x) => x.id === id); if (!p) throw new Error('Profile not found');
   if (!pass || pass.length < 6) throw new Error('Use a passphrase of at least 6 characters. It protects your AI keys.');
-  const st = makeStorage(p.storage); let keys = [];
+  let scfg = p.storage;
+  if (p.storage.enc) { try { scfg = { type: p.storage.type, ...decrypt(p.storage.enc, pass) }; } catch { throw new Error('Wrong passphrase.'); } }
+  const st = makeStorage(scfg); let keys = [];
   const enc = await st.read('keys.enc');
   if (enc) { try { keys = decrypt(enc, pass).keys || []; } catch { throw new Error('Wrong passphrase.'); } }
   S.profile = p; S.st = st; S.pass = pass; S.keys = keys;
@@ -44,11 +47,23 @@ async function bg(kind, fn) {
 const body = (req) => new Promise((res, rej) => { let d = ''; req.on('data', (c) => { d += c; if (d.length > 2e6) req.destroy(); }); req.on('end', () => { try { res(d ? JSON.parse(d) : {}); } catch { rej(new Error('Bad request body')); } }); });
 
 const routes = {
-  'GET /api/state': async (c) => ({ profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, where: p.storage.type === 'local' ? p.storage.root : p.storage.type })), open: S.profile ? { id: S.profile.id, name: S.profile.name } : null, providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model, noKey: !!v.noKey, needsAccount: !!v.needsAccount, needsUrl: !!v.needsUrl }])), statuses: STATUSES }),
+  'GET /api/state': async (c) => ({ profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, where: p.storage.type === 'local' ? p.storage.root : ({ azure: 'Azure Blob', s3: 'AWS S3', gcs: 'Google Cloud Storage' }[p.storage.type] || p.storage.type) })), open: S.profile ? { id: S.profile.id, name: S.profile.name } : null, providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model, noKey: !!v.noKey, needsAccount: !!v.needsAccount, needsUrl: !!v.needsUrl }])), statuses: STATUSES }),
   'POST /api/profile': async (c, b) => {
-    if (!b.name || !b.folder) throw new Error('Give a name and a folder.');
-    const p = { id: crypto.randomBytes(5).toString('hex'), name: String(b.name).slice(0, 40), storage: { type: 'local', root: path.resolve(String(b.folder)) } };
-    await fs.mkdir(p.storage.root, { recursive: true }); c.profiles.push(p); await saveConf(c); return { id: p.id };
+    if (!b.name) throw new Error('Give the profile a name.');
+    const type = b.type || 'local', p = { id: crypto.randomBytes(5).toString('hex'), name: String(b.name).slice(0, 40) };
+    if (type === 'local') {
+      if (!b.folder) throw new Error('Choose a folder.');
+      p.storage = { type, root: path.resolve(String(b.folder)) }; await fs.mkdir(p.storage.root, { recursive: true });
+    } else {
+      if (!b.passphrase || b.passphrase.length < 6) throw new Error('Choose a passphrase of at least 6 characters. It protects your cloud access details on this computer.');
+      const f = (x) => String(x || '').trim();
+      const cfg = type === 'azure' ? { sasUrl: f(b.sasUrl) } : type === 's3' ? { bucket: f(b.bucket), region: f(b.region), accessKey: f(b.accessKey), secretKey: f(b.secretKey), prefix: f(b.prefix), endpoint: f(b.endpoint) }
+        : type === 'gcs' ? { bucket: f(b.bucket), accessKey: f(b.accessKey), secretKey: f(b.secretKey), prefix: f(b.prefix) } : null;
+      if (!cfg) throw new Error('That storage type is not available yet.');
+      await testStorage(makeStorage({ type, ...cfg })); // fails with a clear message if the details are wrong
+      p.storage = { type, enc: encrypt(cfg, b.passphrase) };
+    }
+    c.profiles.push(p); await saveConf(c); return { id: p.id };
   },
   'POST /api/open': async (c, b) => { await openProfile(c, b.id, b.passphrase); return { ok: true }; },
   'GET /api/settings': async () => { need(); return S.settings; },
@@ -76,7 +91,7 @@ const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x'); const c = await conf();
   const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
   if (u.pathname === '/ping') { // the only open route: name and version, so the landing page can tell the helper is running
-    const o = req.headers.origin, ok = o && (c.allowedOrigins || []).concat(['https://suprasuta-job-search.vercel.app']).includes(o);
+    const o = req.headers.origin, ok = o && (c.allowedOrigins || []).concat(['https://jobs.suprasuta.in']).includes(o);
     const h = { 'content-type': 'application/json', 'cache-control': 'no-store', ...(ok ? { 'access-control-allow-origin': o, 'access-control-allow-private-network': 'true', vary: 'Origin' } : {}) };
     if (req.method === 'OPTIONS') { res.writeHead(204, { ...h, 'access-control-allow-methods': 'GET' }); res.end(); return; }
     res.writeHead(200, h); res.end(JSON.stringify({ app: 'suprasuta-job-helper', version: '0.1.0', port: PORT })); return;

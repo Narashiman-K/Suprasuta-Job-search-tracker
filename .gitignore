@@ -5,3 +5,5 @@ config.json
 .suprasuta-job-tracker/
 *.log
 dist/
+.suprasuta-oauth.json
+oauth.local.json

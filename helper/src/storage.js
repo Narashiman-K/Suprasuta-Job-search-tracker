@@ -12,9 +12,13 @@ export class LocalStorage {
   async write(rel, data) { const f = this.p(rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.writeFile(f, data); }
   async append(rel, line) { const f = this.p(rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.appendFile(f, line); }
   async list(rel = '') { try { return await fs.readdir(this.p(rel)); } catch { return []; } }
+  async remove(rel) { try { await fs.unlink(this.p(rel)); } catch {} }
   describe() { return { type: 'local', where: this.root }; }
 }
+import { AzureBlobStorage, S3Storage } from './cloud.js';
 export function makeStorage(cfg) {
   if (cfg.type === 'local') return new LocalStorage(cfg.root);
+  if (cfg.type === 'azure') return new AzureBlobStorage(cfg);
+  if (cfg.type === 's3' || cfg.type === 'gcs') return new S3Storage({ ...cfg, kind: cfg.type });
   throw new Error(`The ${cfg.type} connector is not available yet in this version.`);
 }
