@@ -4,6 +4,7 @@ const SWAP = { spearheaded: 'led', orchestrated: 'coordinated', navigated: 'hand
 const BRIT = [[/\borganiz/gi, 'organis'], [/\bprioritiz/gi, 'prioritis'], [/\bautomatiz/gi, 'automatis'], [/\bcustomiz/gi, 'customis'], [/\bmodeliz/gi, 'modelis'], [/\boptimiz/gi, 'optimis'], [/\bstandardiz/gi, 'standardis'], [/\bsummariz/gi, 'summaris'], [/\brealiz/gi, 'realis'], [/\brecogniz/gi, 'recognis'], [/\bcenter\b/gi, 'centre'], [/\bprogram\b(?! manager| management)/gi, 'programme']];
 export function humanize(text, { british = true } = {}) {
   let t = String(text);
+  t = t.replace(/[\u2010\u2011\u2012]/g, '-').replace(/[\u00a0\u202f\u2009]/g, ' ').replace(/(\d) %/g, '$1%');
   t = t.replace(/\s*[\u2014\u2013]\s*/g, ', ').replace(/ ,/g, ',');
   for (const [w, r] of Object.entries(SWAP)) t = t.replace(new RegExp(`\\b${w}\\b`, 'gi'), (m) => (m[0] === m[0].toUpperCase() ? r[0].toUpperCase() + r.slice(1) : r));
   if (british) for (const [re, r] of BRIT) t = t.replace(re, (m) => (m[0] === m[0].toUpperCase() ? r[0].toUpperCase() + r.slice(1) : r));

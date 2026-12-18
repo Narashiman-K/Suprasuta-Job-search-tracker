@@ -41,14 +41,26 @@ async function callOne(k, messages, { json = false, maxTokens = 2500 } = {}) {
   return j.choices?.[0]?.message?.content || '';
 }
 // keys: [{provider, key, model?, account?, url?}] in priority order. Returns {text, used}.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function complete(keys, messages, opts) {
   if (!keys?.length) throw new Error('No AI key added yet. Add one in Settings.');
-  const errors = [];
-  for (const k of keys) {
-    try { return { text: await callOne(k, messages, opts), used: k.provider }; }
-    catch (e) { errors.push(`${k.provider}: ${String(e.message).replace(k.key || '\0', '[key]')}`); }
+  const errors = []; let waited = false;
+  for (let pass = 0; pass < 2; pass++) {
+    let limited = 0, wait = 0;
+    for (const k of keys) {
+      for (const model of [k.model, ...(k.alts || [])]) {
+        try { return { text: await callOne({ ...k, model: model || k.model }, messages, opts), used: k.provider }; }
+        catch (e) {
+          const msg = String(e.message).replace(k.key || '\0', '[key]');
+          if (/^429|rate limit|quota/i.test(msg)) { limited++; const m = msg.match(/try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i); wait = Math.max(wait, m ? (Number(m[1] || 0) * 60 + Number(m[2] || 0)) * 1000 : 8000); if (pass) errors.push(`${k.provider} ${model}: ${msg}`); continue; }
+          errors.push(`${k.provider} ${model}: ${msg}`); break; // other errors (bad key, no credit) will not be fixed by another model
+        }
+      }
+    }
+    if (!limited || waited || wait > 25000) break;
+    waited = true; await sleep(wait + 500); // everyone is rate-limited: wait a moment, then go round once more
   }
-  throw new Error('Every AI key failed. ' + errors.join(' | '));
+  throw new Error('Every AI key failed. ' + errors.slice(-4).join(' | '));
 }
 export function extractJson(text) {
   const m = String(text).match(/\{[\s\S]*\}/);
@@ -64,13 +76,15 @@ const PREFER = {
   grok: [/grok-4/, /grok-3(?!.*mini)/, /grok-3-mini/],
   deepseek: [/deepseek-chat/, /deepseek-reasoner/],
   openrouter: [/^openrouter\/auto$/],
+  custom: [/llama-?3\.3-70b/, /gpt-oss-120b/, /qwen3?.*(235|72|32)b/, /llama-?3\.1-70b/, /mistral-(large|medium)/, /deepseek-(v3|chat)/, /llama-?3\.1-8b|llama3\.1-8b/, /gpt-oss-20b/, /gemma.*(27|12)b/],
   ollama: [/qwen2\.5:(14|7)b/, /llama3\.[123]/, /mistral/, /gemma/, /./],
 };
 export const tierOf = (provider, model = '') => {
-  if (/mini|nano|lite|flash|haiku|[0-9]b\b|:[0-9]b|llama3\.2|gemma/i.test(model) || provider === 'ollama') return /(14|32|70)b/i.test(model) ? 'medium' : 'small';
+  if (/mini|nano|lite|flash|haiku|[0-9]b\b|:[0-9]b|llama3\.2|gemma/i.test(model) || provider === 'ollama') return /(14|32|70|72|120|235|405)b/i.test(model) ? 'medium' : 'small';
   if (/pro|sonnet|opus|gpt-5|gpt-4\.1|gpt-4o$|grok-4|reasoner/i.test(model)) return 'strong';
   return 'medium';
 };
+const NOT_CHAT = /whisper|tts|guard|safeguard|embed|orpheus|allam|moderation|rerank|transcri|image|vision-only|dall|sora|realtime|audio|parse|clip|ocr/i;
 async function listModels(k) {
   const p = PROVIDERS[k.provider]; let url = (k.url || p.url).replace('{account}', encodeURIComponent(k.account || ''));
   if (p.kind === 'anthropic') {
@@ -86,7 +100,7 @@ async function listModels(k) {
   if (k.provider === 'cloudflare') return [];
   const r = await fetch(url.replace(/\/chat\/completions$/, '/models'), { headers: k.key ? { authorization: 'Bearer ' + k.key } : {}, signal: AbortSignal.timeout(20000) });
   if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'The key was rejected (' + r.status + '). Check you copied the whole key.' : 'Provider answered ' + r.status);
-  const j = await r.json(); return (j.data || j.models || []).map((m) => String(m.id || m.name).replace(/^models\//, ''));
+  const j = await r.json(); return (j.data || j.models || []).map((m) => String(m.id || m.name).replace(/^models\//, '')).filter((m) => !NOT_CHAT.test(m));
 }
 // Returns the key entry ready to save: { ...k, model, tier, checked }
 export async function setupKey(k) {
@@ -96,7 +110,9 @@ export async function setupKey(k) {
   let model = k.model || '';
   if (!model) { for (const re of PREFER[k.provider] || []) { model = models.find((m) => re.test(m)) || ''; if (model) break; } model = model || p.model || models[0] || ''; }
   if (!model) throw new Error('No usable model found for this key.');
-  const test = { ...k, model, tier: tierOf(k.provider, model) };
+  const alts = [];
+  for (const re of [...(PREFER[k.provider] || []), ...(k.provider === 'custom' ? [] : PREFER.custom)]) { const m = models.find((x) => re.test(x) && x !== model && !alts.includes(x)); if (m && alts.length < 3) alts.push(m); }
+  const test = { ...k, model, alts, tier: tierOf(k.provider, model) };
   try { await callOne(test, [{ role: 'user', content: 'Reply with the single word OK.' }], { maxTokens: 20 }); }
   catch (e) { throw new Error(`The key is valid but a test message failed (${String(e.message).replace(k.key || '\0', '[key]')}). Often this means no credit or a free-tier limit.`); }
   return { ...test, checked: new Date().toISOString().slice(0, 10) };

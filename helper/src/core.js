@@ -59,8 +59,9 @@ export async function generatePack(st, keys, settings, id) {
   const facts = await st.read('facts.md', ''), base = await st.read('base-cv.md', '');
   if (!facts && !base) throw new Error('Add your facts.md or base CV first (Profile tab).');
   const ctx = `CANDIDATE FACTS:\n${facts.slice(0, 7000)}\n\nBASE CV:\n${base.slice(0, 7000)}\n\nROLE: ${j.title} at ${j.company} (${j.location})\n${j.desc.slice(0, 4500)}`;
-  const cvP = [{ role: 'system', content: `You tailor a CV to one role. Keep it to two pages of Markdown. Put the most relevant real experience first, mirror the role's key terms only where the candidate truly has them, and drop what does not help. ${WRITING_RULES}` }, { role: 'user', content: ctx + '\n\nWrite the tailored CV now.' }];
-  const clP = [{ role: 'system', content: `You write a one-page cover letter in the candidate's voice for one role. Three short paragraphs: why this role, the two or three most relevant proofs from the facts, a plain close. No flattery of the company. ${WRITING_RULES}` }, { role: 'user', content: ctx + '\n\nWrite the cover letter now.' }];
+  const GUARD = ` The role is exactly "${j.title}" at ${j.company}; use that title and name, nothing else. Use only the facts supplied: never invent or change years of experience, numbers, employers, tools or claims.`;
+  const cvP = [{ role: 'system', content: `You tailor a CV to one role.${GUARD} Keep it to two pages of Markdown. Put the most relevant real experience first, mirror the role's key terms only where the candidate truly has them, and drop what does not help. ${WRITING_RULES}` }, { role: 'user', content: ctx + '\n\nWrite the tailored CV now.' }];
+  const clP = [{ role: 'system', content: `You write a one-page cover letter${GUARD} in the candidate's voice for one role. Three short paragraphs: why this role, the two or three most relevant proofs from the facts, a plain close. No flattery of the company. ${WRITING_RULES}` }, { role: 'user', content: ctx + '\n\nWrite the cover letter now.' }];
   const [cv, cl] = await Promise.all([complete(keys, cvP, { maxTokens: 3000 }), complete(keys, clP, { maxTokens: 1500 })]);
   const a = humanize(cv.text, { british: settings.british }), b = humanize(cl.text, { british: settings.british });
   const dir = `applications/${new Date().toISOString().slice(0, 10)}/${slug(j.company + ' ' + j.title)}`;
@@ -68,5 +69,7 @@ export async function generatePack(st, keys, settings, id) {
   await st.write(`${dir}/role.md`, `# ${j.title}, ${j.company}\n\nApply here: ${j.url}\nLocation: ${j.location}\nPay: ${j.pay}\n\n${j.desc}\n`);
   j.pack = dir; if (['New', 'To review'].includes(j.status)) j.status = 'Apply';
   await saveJobs(st, jobs); await logEvent(st, { type: 'pack', id, dir, ai: cv.used });
-  return { dir, used: cv.used, warnings: [...new Set([...a.leftover, ...b.leftover])] };
+  const known = (facts + ' ' + base).toLowerCase(), odd = [];
+  for (const m of new Set(`${a.text} ${b.text}`.toLowerCase().match(/\d+\+?\s*(?:years|yrs)/g) || [])) if (!known.includes(m.replace(/\s+/g, ' ')) && !known.includes(m.replace(/\s+/g, ''))) odd.push(`"${m}" is not in your facts, check it before sending`);
+  return { dir, used: cv.used, warnings: [...new Set([...a.leftover, ...b.leftover, ...odd])] };
 }
