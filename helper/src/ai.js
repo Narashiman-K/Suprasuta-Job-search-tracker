@@ -1,7 +1,7 @@
 // One call, many providers. The user's keys are tried in the order they set; if one fails or is rate limited, the next is used.
 export const PROVIDERS = {
   openai:     { label: 'ChatGPT (OpenAI)', kind: 'oai', url: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
-  gemini:     { label: 'Google Gemini', kind: 'oai', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-2.0-flash' },
+  gemini:     { label: 'Google Gemini', kind: 'oai', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', model: 'gemini-flash-latest' },
   claude:     { label: 'Claude (Anthropic)', kind: 'anthropic', url: 'https://api.anthropic.com/v1/messages', model: 'claude-sonnet-5-5' },
   grok:       { label: 'Grok (xAI)', kind: 'oai', url: 'https://api.x.ai/v1/chat/completions', model: 'grok-3-mini' },
   deepseek:   { label: 'DeepSeek', kind: 'oai', url: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat' },
@@ -15,14 +15,14 @@ function fit(messages, tier) {
   const r = LIMITS[tier] ?? 0.7; if (r === 1) return messages;
   return messages.map((m) => (m.role === 'user' && m.content.length > 3000 ? { ...m, content: m.content.slice(0, Math.floor(m.content.length * r)) } : m));
 }
-async function callOne(k, messages, { json = false, maxTokens = 2500 } = {}) {
+async function callOne(k, messages, { json = false, maxTokens = 2500, timeout = 90000 } = {}) {
   const p = PROVIDERS[k.provider];
   messages = fit(messages, k.tier);
   if (!p) throw new Error('Unknown provider ' + k.provider);
   const model = k.model || p.model;
   let url = k.url || p.url;
   if (p.needsAccount) url = url.replace('{account}', encodeURIComponent(k.account || ''));
-  const ctl = AbortSignal.timeout(90000);
+  const ctl = AbortSignal.timeout(timeout);
   if (p.kind === 'anthropic') {
     const sys = messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n');
     const r = await fetch(url, { method: 'POST', signal: ctl, headers: { 'content-type': 'application/json', 'x-api-key': k.key, 'anthropic-version': '2023-06-01' },
@@ -41,13 +41,16 @@ async function callOne(k, messages, { json = false, maxTokens = 2500 } = {}) {
   return j.choices?.[0]?.message?.content || '';
 }
 // keys: [{provider, key, model?, account?, url?}] in priority order. Returns {text, used}.
+let ROTATE = true, TURN = 0;
+export const configureAi = (o = {}) => { if ('rotate' in o) ROTATE = !!o.rotate; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function complete(keys, messages, opts) {
   if (!keys?.length) throw new Error('No AI key added yet. Add one in Settings.');
   const errors = []; let waited = false;
   for (let pass = 0; pass < 2; pass++) {
     let limited = 0, wait = 0;
-    for (const k of keys) {
+    const start = ROTATE && keys.length > 1 ? (TURN++) % keys.length : 0; // spread the load so every key's free allowance gets used
+    for (const k of [...keys.slice(start), ...keys.slice(0, start)]) {
       for (const model of [k.model, ...(k.alts || [])]) {
         try { return { text: await callOne({ ...k, model: model || k.model }, messages, opts), used: k.provider }; }
         catch (e) {
@@ -71,7 +74,7 @@ export function extractJson(text) {
 // ---- Automatic set-up for a newly added key: check it works, pick a sensible model, and note how strong it is. ----
 const PREFER = {
   openai: [/^gpt-5(?!.*(nano|mini))/, /^gpt-4\.1(?!.*(nano|mini))/, /^gpt-4o$/, /^gpt-4o-mini/],
-  gemini: [/gemini-2\.5-pro/, /gemini-2\.5-flash(?!.*lite)/, /gemini-2\.0-flash(?!.*lite)/, /gemini.*flash/],
+  gemini: [/^gemini-flash-latest$/, /^gemini-3(\.\d+)?-flash(?!.*(lite|preview))/, /^gemini-3(\.\d+)?-flash/, /^gemini-flash-lite-latest$/, /gemini-2\.5-flash(?!.*lite)/, /gemini-3.*flash-lite/],
   claude: [/sonnet-5/, /opus-5/, /sonnet-4/, /haiku/],
   grok: [/grok-4/, /grok-3(?!.*mini)/, /grok-3-mini/],
   deepseek: [/deepseek-chat/, /deepseek-reasoner/],
@@ -80,11 +83,12 @@ const PREFER = {
   ollama: [/qwen2\.5:(14|7)b/, /llama3\.[123]/, /mistral/, /gemma/, /./],
 };
 export const tierOf = (provider, model = '') => {
+  if (provider === 'gemini' && /flash/i.test(model) && !/lite/i.test(model)) return 'medium';
   if (/mini|nano|lite|flash|haiku|[0-9]b\b|:[0-9]b|llama3\.2|gemma/i.test(model) || provider === 'ollama') return /(14|32|70|72|120|235|405)b/i.test(model) ? 'medium' : 'small';
   if (/pro|sonnet|opus|gpt-5|gpt-4\.1|gpt-4o$|grok-4|reasoner/i.test(model)) return 'strong';
   return 'medium';
 };
-const NOT_CHAT = /whisper|tts|guard|safeguard|embed|orpheus|allam|moderation|rerank|transcri|image|vision-only|dall|sora|realtime|audio|parse|clip|ocr/i;
+const NOT_CHAT = /lyria|banana|antigravity|deep-research|omni|argon|carbon|hydrogen|neon|whisper|tts|guard|safeguard|embed|orpheus|allam|moderation|rerank|transcri|image|vision-only|dall|sora|realtime|audio|parse|clip|ocr/i;
 async function listModels(k) {
   const p = PROVIDERS[k.provider]; let url = (k.url || p.url).replace('{account}', encodeURIComponent(k.account || ''));
   if (p.kind === 'anthropic') {
@@ -112,9 +116,13 @@ export async function setupKey(k) {
   if (!model) throw new Error('No usable model found for this key.');
   const alts = [];
   for (const re of [...(PREFER[k.provider] || []), ...(k.provider === 'custom' ? [] : PREFER.custom)]) { const m = models.find((x) => re.test(x) && x !== model && !alts.includes(x)); if (m && alts.length < 3) alts.push(m); }
-  const test = { ...k, model, alts, tier: tierOf(k.provider, model) };
-  try { await callOne(test, [{ role: 'user', content: 'Reply with the single word OK.' }], { maxTokens: 20 }); }
-  catch (e) { throw new Error(`The key is valid but a test message failed (${String(e.message).replace(k.key || '\0', '[key]')}). Often this means no credit or a free-tier limit.`); }
+  let test = null, lastErr = '';
+  for (const m of [model, ...alts]) { // if the first choice is busy or limited, try the next one before giving up
+    const cand = { ...k, model: m, alts: [model, ...alts].filter((x) => x !== m), tier: tierOf(k.provider, m) };
+    try { await callOne(cand, [{ role: 'user', content: 'Reply with the single word OK.' }], { maxTokens: 20, timeout: 15000 }); test = cand; break; }
+    catch (e) { lastErr = String(e.message).replace(k.key || '\0', '[key]'); if (/^(401|403)/.test(lastErr)) break; }
+  }
+  if (!test) throw new Error(`The key is valid but a test message failed (${lastErr}). Often this means no credit or a free-tier limit.`);
   return { ...test, checked: new Date().toISOString().slice(0, 10) };
 }
 // Local models: if Ollama is installed but has no model yet, fetch a small one in the background.

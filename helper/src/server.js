@@ -9,9 +9,9 @@ import { makeStorage } from './storage.js';
 import { testStorage } from './cloud.js';
 import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
-import { PROVIDERS, setupKey, ollamaStatus, ollamaPull } from './ai.js';
+import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
 import { runSearch } from './search.js';
-import { STATUSES, DEFAULT_SETTINGS, loadJobs, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
+import { STATUSES, DEFAULT_SETTINGS, loadJobs, saveJobs, logEvent, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
@@ -37,6 +37,7 @@ async function openProfile(c, id, pass) {
   if (enc) { try { keys = decrypt(enc, pass).keys || []; } catch { throw new Error('Wrong passphrase.'); } }
   S.profile = p; S.st = st; S.pass = pass; S.keys = keys;
   S.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(await st.read('settings.json', '{}')) };
+  configureAi({ rotate: S.settings.rotateKeys !== false });
   if (!enc) await keysSave();
 }
 const mask = (k) => (k ? '••••' + k.slice(-4) : '(none)');
@@ -74,11 +75,57 @@ const routes = {
   },
   'POST /api/open': async (c, b) => { await openProfile(c, b.id, b.passphrase); return { ok: true }; },
   'GET /api/settings': async () => { need(); return S.settings; },
-  'PUT /api/settings': async (c, b) => { need(); S.settings = { ...DEFAULT_SETTINGS, ...b }; await S.st.write('settings.json', JSON.stringify(S.settings, null, 1)); return S.settings; },
+  'PUT /api/settings': async (c, b) => { need(); S.settings = { ...DEFAULT_SETTINGS, ...b }; configureAi({ rotate: S.settings.rotateKeys !== false }); await S.st.write('settings.json', JSON.stringify(S.settings, null, 1)); return S.settings; },
   'GET /api/text': async (c, b, q) => { need(); const n = { facts: 'facts.md', 'base-cv': 'base-cv.md' }[q.get('name')]; if (!n) throw new Error('Unknown file'); return { text: await S.st.read(n, '') }; },
   'PUT /api/text': async (c, b, q) => { need(); const n = { facts: 'facts.md', 'base-cv': 'base-cv.md' }[q.get('name')]; if (!n) throw new Error('Unknown file'); await S.st.write(n, String(b.text || '')); return { ok: true }; },
   'GET /api/keys': async () => { need(); return S.keys.map((k, i) => ({ i, provider: k.provider, model: k.model || PROVIDERS[k.provider]?.model, masked: mask(k.key), tier: k.tier, checked: k.checked })); },
-  'POST /api/keys': async (c, b) => { need(); if (!PROVIDERS[b.provider]) throw new Error('Unknown provider'); if (!b.key && !PROVIDERS[b.provider].noKey) throw new Error('Paste the key.'); const k = await setupKey({ provider: b.provider, key: String(b.key || '').trim(), model: b.model || '', account: b.account || '', url: b.url || '' }); S.keys.push(k); await keysSave(); return { ok: true, model: k.model, tier: k.tier }; },
+  'POST /api/keys': async (c, b) => {
+    need(); if (!PROVIDERS[b.provider]) throw new Error('Unknown provider');
+    const list = [...new Set(String(b.key || '').split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+    if (!list.length && !PROVIDERS[b.provider].noKey) throw new Error('Paste the key.');
+    if (!list.length) list.push('');
+    const results = await Promise.all(list.map(async (key) => { // check all keys at the same time
+      if (key && S.keys.some((k) => k.key === key && k.provider === b.provider)) return { ok: false, error: 'Already added.' };
+      try { const k = await setupKey({ provider: b.provider, key, model: b.model || '', account: b.account || '', url: b.url || '' }); S.keys.push(k); return { ok: true, model: k.model, tier: k.tier }; }
+      catch (e) { return { ok: false, error: String(e.message).replace(key || '\0', '[key]') }; }
+    }));
+    await keysSave();
+    const first = results.find((r) => r.ok);
+    if (list.length === 1 && !first) throw new Error(results[0].error);
+    return { ok: !!first, added: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results, model: first?.model, tier: first?.tier };
+  },
+  'POST /api/clear-search': async (c, b) => {
+    need(); const jobs = await loadJobs(S.st);
+    const keepIf = b.scope === 'all-untouched' ? (j) => j.status !== 'New' && j.status !== 'To review' : (j) => j.status !== 'New'; // default: only roles you never touched
+    const kept = jobs.filter(keepIf); await saveJobs(S.st, kept); await logEvent(S.st, { type: 'clear-search', removed: jobs.length - kept.length, scope: b.scope || 'new' });
+    return { removed: jobs.length - kept.length, kept: kept.length };
+  },
+  'DELETE /api/profile': async (c, b, q) => {
+    const id = q.get('id'); if (!c.profiles.some((p) => p.id === id)) throw new Error('Connection not found');
+    c.profiles = c.profiles.filter((p) => p.id !== id); await saveConf(c);
+    if (S.profile?.id === id) Object.assign(S, { profile: null, st: null, pass: null, keys: [] });
+    return { ok: true, note: 'The connection was removed from this computer. The files in that storage were not touched.' };
+  },
+  'POST /api/merge': async (c, b) => {
+    const open = async (id, pass) => { const p = c.profiles.find((x) => x.id === id); if (!p) throw new Error('Connection not found'); let cfg = p.storage; if (p.storage.enc) { try { cfg = { type: p.storage.type, ...decrypt(p.storage.enc, pass) }; } catch { throw new Error(`Wrong passphrase for "${p.name}".`); } } return { p, st: makeStorage(cfg, async (rt) => { const cc = await conf(); const pp = cc.profiles.find((x) => x.id === id); if (pp) { pp.storage.enc = encrypt({ refreshToken: rt }, pass); await saveConf(cc); } }) }; };
+    if (!b.from || !b.to || b.from === b.to) throw new Error('Choose two different connections.');
+    const A = await open(b.from, b.fromPass), B = await open(b.to, b.toPass);
+    const rank = { New: 0, 'To review': 1, Apply: 2, Skip: 2, Applied: 3, Ghosted: 3, Rejected: 4, Interview: 5, Offer: 6 };
+    const key = (j) => (j.company + '|' + j.title).toLowerCase().replace(/[^a-z0-9|]/g, '');
+    const ja = await loadJobs(A.st), jb = await loadJobs(B.st), map = new Map(jb.map((j) => [key(j), j]));
+    let added = 0, merged = 0, files = 0;
+    for (const j of ja) {
+      const t = map.get(key(j));
+      if (!t) { jb.push(j); map.set(key(j), j); added++; }
+      else { const win = (rank[j.status] ?? 0) > (rank[t.status] ?? 0) || ((rank[j.status] ?? 0) === (rank[t.status] ?? 0) && String(j.changed || '') > String(t.changed || '')); if (win) { for (const f of ['status', 'changed', 'note']) if (j[f]) t[f] = j[f]; } for (const f of Object.keys(j)) if (t[f] == null || t[f] === '') t[f] = j[f]; merged++; }
+      const tj = map.get(key(j)); const dir = j.pack;
+      if (dir) for (const n of ['cv.md', 'cover-letter.md', 'role.md']) { const x = await A.st.read(`${dir}/${n}`); if (x != null && (await B.st.read(`${dir}/${n}`)) == null) { await B.st.write(`${dir}/${n}`, x); files++; } if (tj && !tj.pack) tj.pack = dir; }
+    }
+    await saveJobs(B.st, jb); await logEvent(B.st, { type: 'merge', from: A.p.name, added, merged, files });
+    for (const n of ['facts.md', 'base-cv.md']) { const x = await A.st.read(n), y = await B.st.read(n); if (x && !y) await B.st.write(n, x); }
+    if (b.removeSource) { c.profiles = c.profiles.filter((p) => p.id !== b.from); await saveConf(c); }
+    return { added, merged, files, total: jb.length, removedSource: !!b.removeSource, note: 'Your AI keys are not merged. Add them again in the target connection if needed.' };
+  },
   'GET /api/ollama': async () => ollamaStatus(),
   'POST /api/ollama/pull': async (c, b) => { need(); await bg('model download', async (p) => { await ollamaPull(b.model || 'llama3.2', p); return 'Model ready. Now add Ollama under AI keys.'; }); return { started: true }; },
   'DELETE /api/keys': async (c, b, q) => { need(); S.keys.splice(Number(q.get('i')), 1); await keysSave(); return { ok: true }; },
@@ -112,7 +159,7 @@ const server = http.createServer(async (req, res) => {
       send(200, await h(c, ['GET', 'DELETE'].includes(req.method) ? {} : await body(req), u.searchParams)); return;
     }
     if (u.pathname === '/oauth/callback' || (u.pathname === '/' && u.searchParams.get('state') && (u.searchParams.get('code') || u.searchParams.get('error')))) { // the cloud sign-in page sends the browser back here
-      const page = (t, ok) => { res.writeHead(ok ? 302 : 400, ok ? { location: '/' } : { 'content-type': 'text/html; charset=utf-8' }); res.end(ok ? '' : `<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Could not connect</h2><p>${t.replace(/[<>&]/g, '')}</p><p><a href="/">Back to the app</a></p>`); };
+      const page = (t, ok) => { res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' }); res.end(ok ? '<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Connected</h2><p>You can close this window.</p><script>if(window.opener){window.close()}else{location.replace("/")}</script>' : `<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Could not connect</h2><p>${t.replace(/[<>&]/g, '')}</p><p><a href="/">Back to the app</a></p>`); };
       try {
         if (u.searchParams.get('error')) throw new Error(u.searchParams.get('error_description') || 'Sign-in was cancelled.');
         const a = await finishAuth(u.searchParams.get('state'), u.searchParams.get('code'));
@@ -129,7 +176,7 @@ const server = http.createServer(async (req, res) => {
     const f = path.resolve(WEB, rel); if (!f.startsWith(WEB)) { res.writeHead(403).end(); return; }
     let data = await fs.readFile(f);
     if (rel === 'index.html') { await saveConf(c); data = Buffer.from(String(data).replace('__TOKEN__', c.token)); }
-    res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(data);
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'content-security-policy': "frame-ancestors 'self' https://jobs.suprasuta.in" }); res.end(data); // only this site may show the app inside a page
   } catch (e) { send(e.code === 401 ? 401 : 400, { error: e.message }); }
 });
 import { spawn } from 'node:child_process';

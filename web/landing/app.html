@@ -1,0 +1,22 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My app | Suprasuta Job Search & Tracker</title><meta name="robots" content="noindex">
+<link rel="stylesheet" href="theme.css"><link rel="stylesheet" href="landing.css">
+<style>
+html,body{height:100%;margin:0}body{display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:.8rem;padding:.55rem 1rem;border-bottom:1px solid var(--line-strong);background:var(--raised)}
+.bar b{font-family:var(--serif);font-size:1.05rem;flex:1}.bar a{color:var(--ink-soft);font-size:.9rem;text-decoration:none;font-weight:600}
+#frame{flex:1;width:100%;border:0;background:transparent}.help{max-width:40rem;margin:3rem auto;padding:0 1.2rem}
+.help ol{line-height:1.7}.hide{display:none}
+</style></head><body>
+<div class="bar"><b>Suprasuta Job Search &amp; Tracker</b><span class="status"><span class="dot" id="dot"></span><span id="st">Looking for the app on this computer...</span></span><a href="/">Home</a><a id="own" href="http://localhost:4783" target="_blank" rel="noopener">Open in its own tab</a></div>
+<iframe id="frame" class="hide" title="Suprasuta Job Search and Tracker" allow="local-network-access; clipboard-write" referrerpolicy="no-referrer"></iframe>
+<div id="help" class="help hide"><h2>The app is not running on this computer</h2>
+<ol><li>Not installed yet? <a href="https://github.com/Narashiman-K/Suprasuta-Job-search-tracker/releases/latest">Download the installer</a> for Windows or Mac and run it.</li><li>Already installed? Start <b>Suprasuta Job Search</b> from the Start menu or Applications folder.</li><li>This page connects by itself as soon as the app is running. If you use Safari or a strict privacy setting that blocks it, use <a href="http://localhost:4783" target="_blank" rel="noopener">Open in its own tab</a> instead.</li></ol>
+<p class="meta">Your data stays on your computer or your own cloud storage. This page only shows the app that runs on your computer.</p></div>
+<script>
+const B='http://localhost:4783',f=document.getElementById('frame'),h=document.getElementById('help'),dot=document.getElementById('dot'),st=document.getElementById('st');let up=false;
+async function check(){try{const r=await fetch(B+'/ping',{cache:'no-store'});const j=await r.json();if(j.app!=='suprasuta-job-helper')throw 0;
+ if(!up){up=true;f.src=B+'/';f.classList.remove('hide');h.classList.add('hide');dot.classList.add('on');st.textContent='Connected to your computer'}}
+catch{if(up){up=false;f.classList.add('hide');f.removeAttribute('src');dot.classList.remove('on')}h.classList.remove('hide');st.textContent='App not running'}}
+check();setInterval(check,4000);
+</script></body></html>

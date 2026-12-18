@@ -1,7 +1,7 @@
 import { complete, extractJson } from './ai.js';
 import { humanize, WRITING_RULES } from './humanize.js';
 export const STATUSES = ['New', 'To review', 'Apply', 'Applied', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Skip'];
-export const DEFAULT_SETTINGS = { titles: ['implementation', 'delivery', 'solution', 'customer success', 'technical consultant'], exclude: [], locations: ['India'], allowRemote: true, skipCompanies: [], ghostedAfterDays: 14, british: true };
+export const DEFAULT_SETTINGS = { titles: ['implementation', 'delivery', 'solution', 'customer success', 'technical consultant'], exclude: [], locations: ['India'], allowRemote: true, skipCompanies: [], ghostedAfterDays: 14, british: true, rotateKeys: true };
 const slug = (s) => String(s).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
 export async function loadJobs(st) { try { return JSON.parse(await st.read('data/jobs.json', '[]')); } catch { return []; } }
 export const saveJobs = (st, jobs) => st.write('data/jobs.json', JSON.stringify(jobs, null, 1));
