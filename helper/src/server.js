@@ -70,7 +70,7 @@ const routes = {
   'POST /api/oauth/start': async (c, b) => {
     if (!['google', 'microsoft'].includes(b.provider)) throw new Error('Unknown provider');
     if (!b.name) throw new Error('Give the profile a name.'); if (!b.passphrase || b.passphrase.length < 6) throw new Error('Choose a passphrase of at least 6 characters. It protects your sign-in details on this computer.');
-    return { url: startAuth(b.provider, `http://localhost:${PORT}/oauth/callback`, { name: String(b.name).slice(0, 40), passphrase: b.passphrase }) };
+    return { url: startAuth(b.provider, b.provider === 'microsoft' ? `http://localhost:${PORT}/` : `http://localhost:${PORT}/oauth/callback`, { name: String(b.name).slice(0, 40), passphrase: b.passphrase }) };
   },
   'POST /api/open': async (c, b) => { await openProfile(c, b.id, b.passphrase); return { ok: true }; },
   'GET /api/settings': async () => { need(); return S.settings; },
@@ -111,7 +111,7 @@ const server = http.createServer(async (req, res) => {
       const h = routes[`${req.method} ${u.pathname}`]; if (!h) { send(404, { error: 'Not found' }); return; }
       send(200, await h(c, ['GET', 'DELETE'].includes(req.method) ? {} : await body(req), u.searchParams)); return;
     }
-    if (u.pathname === '/oauth/callback') { // the cloud sign-in page sends the browser back here
+    if (u.pathname === '/oauth/callback' || (u.pathname === '/' && u.searchParams.get('state') && (u.searchParams.get('code') || u.searchParams.get('error')))) { // the cloud sign-in page sends the browser back here
       const page = (t, ok) => { res.writeHead(ok ? 302 : 400, ok ? { location: '/' } : { 'content-type': 'text/html; charset=utf-8' }); res.end(ok ? '' : `<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Could not connect</h2><p>${t.replace(/[<>&]/g, '')}</p><p><a href="/">Back to the app</a></p>`); };
       try {
         if (u.searchParams.get('error')) throw new Error(u.searchParams.get('error_description') || 'Sign-in was cancelled.');
