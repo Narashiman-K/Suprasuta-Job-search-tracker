@@ -10,6 +10,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Write sign-in settings
+        shell: pwsh
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          @{ google = @{ clientId = $env:GOOGLE_CLIENT_ID; clientSecret = $env:GOOGLE_CLIENT_SECRET }; microsoft = @{ clientId = '0d99c373-b953-489d-b7d6-99dc5f604661' } } | ConvertTo-Json -Depth 4 | Set-Content helper/src/oauth.build.json
       - name: Stage app and Node
         shell: pwsh
         run: |
@@ -35,6 +42,11 @@ jobs:
         arch: [arm64, x64]
     steps:
       - uses: actions/checkout@v4
+      - name: Write sign-in settings
+        env:
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: node -e "require('fs').writeFileSync('helper/src/oauth.build.json', JSON.stringify({google:{clientId:process.env.GOOGLE_CLIENT_ID,clientSecret:process.env.GOOGLE_CLIENT_SECRET},microsoft:{clientId:'0d99c373-b953-489d-b7d6-99dc5f604661'}}))"
       - name: Build dmg
         run: |
           node installers/stage.mjs dist/app

@@ -16,7 +16,10 @@ export class LocalStorage {
   describe() { return { type: 'local', where: this.root }; }
 }
 import { AzureBlobStorage, S3Storage } from './cloud.js';
-export function makeStorage(cfg) {
+import { GoogleDriveStorage, OneDriveStorage } from './drive.js';
+export function makeStorage(cfg, onRotate) {
+  if (cfg.type === 'gdrive') return new GoogleDriveStorage(cfg, onRotate);
+  if (cfg.type === 'onedrive') return new OneDriveStorage(cfg, onRotate);
   if (cfg.type === 'local') return new LocalStorage(cfg.root);
   if (cfg.type === 'azure') return new AzureBlobStorage(cfg);
   if (cfg.type === 's3' || cfg.type === 'gcs') return new S3Storage({ ...cfg, kind: cfg.type });

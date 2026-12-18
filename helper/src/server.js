@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { makeStorage } from './storage.js';
 import { testStorage } from './cloud.js';
+import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull } from './ai.js';
 import { runSearch } from './search.js';
@@ -30,7 +31,8 @@ async function openProfile(c, id, pass) {
   if (!pass || pass.length < 6) throw new Error('Use a passphrase of at least 6 characters. It protects your AI keys.');
   let scfg = p.storage;
   if (p.storage.enc) { try { scfg = { type: p.storage.type, ...decrypt(p.storage.enc, pass) }; } catch { throw new Error('Wrong passphrase.'); } }
-  const st = makeStorage(scfg); let keys = [];
+  const onRotate = async (rt) => { const cc = await conf(); const pp = cc.profiles.find((x) => x.id === p.id); if (pp) { pp.storage.enc = encrypt({ refreshToken: rt }, pass); await saveConf(cc); } };
+  const st = makeStorage(scfg, onRotate); let keys = [];
   const enc = await st.read('keys.enc');
   if (enc) { try { keys = decrypt(enc, pass).keys || []; } catch { throw new Error('Wrong passphrase.'); } }
   S.profile = p; S.st = st; S.pass = pass; S.keys = keys;
@@ -47,7 +49,7 @@ async function bg(kind, fn) {
 const body = (req) => new Promise((res, rej) => { let d = ''; req.on('data', (c) => { d += c; if (d.length > 2e6) req.destroy(); }); req.on('end', () => { try { res(d ? JSON.parse(d) : {}); } catch { rej(new Error('Bad request body')); } }); });
 
 const routes = {
-  'GET /api/state': async (c) => ({ profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, where: p.storage.type === 'local' ? p.storage.root : ({ azure: 'Azure Blob', s3: 'AWS S3', gcs: 'Google Cloud Storage' }[p.storage.type] || p.storage.type) })), open: S.profile ? { id: S.profile.id, name: S.profile.name } : null, providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model, noKey: !!v.noKey, needsAccount: !!v.needsAccount, needsUrl: !!v.needsUrl }])), statuses: STATUSES }),
+  'GET /api/state': async (c) => ({ profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, where: p.storage.type === 'local' ? p.storage.root : ({ azure: 'Azure Blob', s3: 'AWS S3', gcs: 'Google Cloud Storage', gdrive: 'Google Drive', onedrive: 'OneDrive' }[p.storage.type] || p.storage.type) })), open: S.profile ? { id: S.profile.id, name: S.profile.name } : null, providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model, noKey: !!v.noKey, needsAccount: !!v.needsAccount, needsUrl: !!v.needsUrl }])), statuses: STATUSES, oauth: { google: !!oauthConfig().google.clientId, microsoft: !!oauthConfig().microsoft.clientId } }),
   'POST /api/profile': async (c, b) => {
     if (!b.name) throw new Error('Give the profile a name.');
     const type = b.type || 'local', p = { id: crypto.randomBytes(5).toString('hex'), name: String(b.name).slice(0, 40) };
@@ -64,6 +66,11 @@ const routes = {
       p.storage = { type, enc: encrypt(cfg, b.passphrase) };
     }
     c.profiles.push(p); await saveConf(c); return { id: p.id };
+  },
+  'POST /api/oauth/start': async (c, b) => {
+    if (!['google', 'microsoft'].includes(b.provider)) throw new Error('Unknown provider');
+    if (!b.name) throw new Error('Give the profile a name.'); if (!b.passphrase || b.passphrase.length < 6) throw new Error('Choose a passphrase of at least 6 characters. It protects your sign-in details on this computer.');
+    return { url: startAuth(b.provider, `http://localhost:${PORT}/oauth/callback`, { name: String(b.name).slice(0, 40), passphrase: b.passphrase }) };
   },
   'POST /api/open': async (c, b) => { await openProfile(c, b.id, b.passphrase); return { ok: true }; },
   'GET /api/settings': async () => { need(); return S.settings; },
@@ -103,6 +110,19 @@ const server = http.createServer(async (req, res) => {
       if (req.headers['x-suprasuta-token'] !== c.token) { send(401, { error: 'Missing token. Reload the page.' }); return; }
       const h = routes[`${req.method} ${u.pathname}`]; if (!h) { send(404, { error: 'Not found' }); return; }
       send(200, await h(c, ['GET', 'DELETE'].includes(req.method) ? {} : await body(req), u.searchParams)); return;
+    }
+    if (u.pathname === '/oauth/callback') { // the cloud sign-in page sends the browser back here
+      const page = (t, ok) => { res.writeHead(ok ? 302 : 400, ok ? { location: '/' } : { 'content-type': 'text/html; charset=utf-8' }); res.end(ok ? '' : `<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Could not connect</h2><p>${t.replace(/[<>&]/g, '')}</p><p><a href="/">Back to the app</a></p>`); };
+      try {
+        if (u.searchParams.get('error')) throw new Error(u.searchParams.get('error_description') || 'Sign-in was cancelled.');
+        const a = await finishAuth(u.searchParams.get('state'), u.searchParams.get('code'));
+        const type = a.provider === 'google' ? 'gdrive' : 'onedrive';
+        const probe = makeStorage({ type, refreshToken: a.refreshToken }); // the test itself may swap the token for a newer one, so save the newest
+        await testStorage(probe);
+        const p = { id: crypto.randomBytes(5).toString('hex'), name: a.name, storage: { type, enc: encrypt({ refreshToken: probe.ts.rt }, a.passphrase) } };
+        c.profiles.push(p); await saveConf(c); await openProfile(c, p.id, a.passphrase); page('', true);
+      } catch (e) { page(e.message, false); }
+      return;
     }
     if (u.pathname === '/theme.css') { res.writeHead(200, { 'content-type': 'text/css' }); res.end(await fs.readFile(THEME)); return; }
     const rel = u.pathname === '/' ? 'index.html' : path.normalize(u.pathname).replace(/^([/\\])+/, '');

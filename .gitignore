@@ -7,3 +7,7 @@ config.json
 dist/
 .suprasuta-oauth.json
 oauth.local.json
+
+Resources/
+*client_secret*.json
+oauth.build.json
