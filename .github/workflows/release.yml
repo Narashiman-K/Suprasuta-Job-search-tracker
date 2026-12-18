@@ -40,7 +40,7 @@ jobs:
           node installers/stage.mjs dist/app
           curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-darwin-${{ matrix.arch }}.tar.gz" | tar xz
           V="${GITHUB_REF_NAME#v}"; [ "$V" = "main" ] && V=0.0.0
-          installers/mac/build-app.sh ${{ matrix.arch }} "node-v$NODE_VERSION-darwin-${{ matrix.arch }}/bin/node" dist/app dist "$V"
+          bash installers/mac/build-app.sh ${{ matrix.arch }} "node-v$NODE_VERSION-darwin-${{ matrix.arch }}/bin/node" dist/app dist "$V"
       - uses: actions/upload-artifact@v4
         with:
           name: mac-${{ matrix.arch }}
