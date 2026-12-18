@@ -52,7 +52,15 @@ export class OneDriveStorage {
   url(rel, tail = '') { const p = rel.split('/').filter(Boolean).map(enc).join('/'); return `${this.api}/me/drive/special/approot${p ? ':/' + p + ':' : ''}${tail}`; }
   async f(url, init = {}) { const t = await this.ts.get(); return fetch(url, { ...init, headers: { authorization: 'Bearer ' + t, ...(init.headers || {}) }, signal: AbortSignal.timeout(30000) }); }
   async read(rel, def = null) { const r = await this.f(this.url(rel, '/content')); if (r.status === 404) return def; return await (await check(r, 'Reading')).text(); }
-  async write(rel, data) { await check(await this.f(this.url(rel, '/content'), { method: 'PUT', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: data }), 'Writing'); }
+  async write(rel, data) {
+    const put = () => this.f(this.url(rel, '/content'), { method: 'PUT', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: data });
+    let r = await put();
+    if (r.status === 404) { // the app folder does not exist until it is first asked for; asking creates it
+      await check(await this.f(`${this.api}/me/drive/special/approot`), 'Creating the app folder');
+      r = await put();
+    }
+    await check(r, 'Writing');
+  }
   async append(rel, line) { await this.write(rel, (await this.read(rel, '')) + line); }
   async remove(rel) { await this.f(this.url(rel), { method: 'DELETE' }); }
   async list(rel = '') { const r = await this.f(this.url(rel.replace(/\/$/, ''), '/children?$select=name&$top=999')); if (r.status === 404) return []; return (await (await check(r, 'Listing')).json()).value.map((x) => x.name); }
