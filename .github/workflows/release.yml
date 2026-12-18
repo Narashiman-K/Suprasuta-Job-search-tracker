@@ -17,6 +17,10 @@ jobs:
           GID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GSEC: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
+          echo "secret length: ${#GSEC}"
+          [[ "$GSEC" == GOCSPX-* ]] && echo "starts with GOCSPX-: yes" || echo "starts with GOCSPX-: no"
+          [[ "$GSEC" =~ [[:space:]] ]] && echo "contains whitespace or newline: yes" || echo "contains whitespace or newline: no"
+          [[ "$GSEC" =~ [\"\'] ]] && echo "contains quote marks: yes" || echo "contains quote marks: no"
           ok=1
           [[ "$GID" =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]] && echo "client id shape: ok" || { echo "client id shape: WRONG (empty, spaces, or not a Google client id)"; ok=0; }
           [[ "$GSEC" =~ ^GOCSPX-[A-Za-z0-9_-]{20,}$ ]] && echo "client secret shape: ok" || { echo "client secret shape: WRONG (empty, spaces, quotes, or truncated)"; ok=0; }
@@ -60,6 +64,10 @@ jobs:
           GID: ${{ secrets.GOOGLE_CLIENT_ID }}
           GSEC: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
+          echo "secret length: ${#GSEC}"
+          [[ "$GSEC" == GOCSPX-* ]] && echo "starts with GOCSPX-: yes" || echo "starts with GOCSPX-: no"
+          [[ "$GSEC" =~ [[:space:]] ]] && echo "contains whitespace or newline: yes" || echo "contains whitespace or newline: no"
+          [[ "$GSEC" =~ [\"\'] ]] && echo "contains quote marks: yes" || echo "contains quote marks: no"
           ok=1
           [[ "$GID" =~ ^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$ ]] && echo "client id shape: ok" || { echo "client id shape: WRONG (empty, spaces, or not a Google client id)"; ok=0; }
           [[ "$GSEC" =~ ^GOCSPX-[A-Za-z0-9_-]{20,}$ ]] && echo "client secret shape: ok" || { echo "client secret shape: WRONG (empty, spaces, quotes, or truncated)"; ok=0; }

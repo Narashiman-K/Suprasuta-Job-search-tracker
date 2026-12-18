@@ -226,5 +226,173 @@
   "kind": "ashby",
   "slug": "thoughtworks",
   "jobs": 52
+ },
+ {
+  "company": "Razorpay",
+  "kind": "greenhouse",
+  "slug": "razorpaysoftwareprivatelimited",
+  "jobs": 25
+ },
+ {
+  "company": "Druva",
+  "kind": "greenhouse",
+  "slug": "druva",
+  "jobs": 18
+ },
+ {
+  "company": "CRED",
+  "kind": "lever",
+  "slug": "cred",
+  "jobs": 14
+ },
+ {
+  "company": "Meesho",
+  "kind": "lever",
+  "slug": "meesho",
+  "jobs": 64
+ },
+ {
+  "company": "Paytm",
+  "kind": "lever",
+  "slug": "paytm",
+  "jobs": 188
+ },
+ {
+  "company": "Ramp",
+  "kind": "ashby",
+  "slug": "ramp",
+  "jobs": 183
+ },
+ {
+  "company": "Workato",
+  "kind": "greenhouse",
+  "slug": "workato",
+  "jobs": 37
+ },
+ {
+  "company": "Celonis",
+  "kind": "greenhouse",
+  "slug": "celonis",
+  "jobs": 251
+ },
+ {
+  "company": "Airtable",
+  "kind": "greenhouse",
+  "slug": "airtable",
+  "jobs": 11
+ },
+ {
+  "company": "Samsara",
+  "kind": "greenhouse",
+  "slug": "samsara",
+  "jobs": 310
+ },
+ {
+  "company": "Gusto",
+  "kind": "greenhouse",
+  "slug": "gusto",
+  "jobs": 79
+ },
+ {
+  "company": "Brex",
+  "kind": "greenhouse",
+  "slug": "brex",
+  "jobs": 274
+ },
+ {
+  "company": "Fivetran",
+  "kind": "greenhouse",
+  "slug": "fivetran",
+  "jobs": 173
+ },
+ {
+  "company": "Sumo Logic",
+  "kind": "greenhouse",
+  "slug": "sumologic",
+  "jobs": 28
+ },
+ {
+  "company": "Mixpanel",
+  "kind": "greenhouse",
+  "slug": "mixpanel",
+  "jobs": 38
+ },
+ {
+  "company": "Contentful",
+  "kind": "greenhouse",
+  "slug": "contentful",
+  "jobs": 44
+ },
+ {
+  "company": "Toast",
+  "kind": "greenhouse",
+  "slug": "toast",
+  "jobs": 305
+ },
+ {
+  "company": "Zuora",
+  "kind": "greenhouse",
+  "slug": "zuora",
+  "jobs": 47
+ },
+ {
+  "company": "Netlify",
+  "kind": "greenhouse",
+  "slug": "netlify",
+  "jobs": 3
+ },
+ {
+  "company": "Vercel",
+  "kind": "greenhouse",
+  "slug": "vercel",
+  "jobs": 83
+ },
+ {
+  "company": "Supabase",
+  "kind": "ashby",
+  "slug": "supabase",
+  "jobs": 81
+ },
+ {
+  "company": "Linear",
+  "kind": "ashby",
+  "slug": "linear",
+  "jobs": 32
+ },
+ {
+  "company": "Glean",
+  "kind": "greenhouse",
+  "slug": "gleanwork",
+  "jobs": 113
+ },
+ {
+  "company": "Sierra",
+  "kind": "ashby",
+  "slug": "sierra",
+  "jobs": 196
+ },
+ {
+  "company": "Harvey",
+  "kind": "ashby",
+  "slug": "harvey",
+  "jobs": 319
+ },
+ {
+  "company": "Writer",
+  "kind": "ashby",
+  "slug": "writer",
+  "jobs": 50
+ },
+ {
+  "company": "Hightouch",
+  "kind": "ashby",
+  "slug": "hightouch",
+  "jobs": 1
+ },
+ {
+  "company": "Clay",
+  "kind": "ashby",
+  "slug": "claylabs",
+  "jobs": 55
  }
 ]
