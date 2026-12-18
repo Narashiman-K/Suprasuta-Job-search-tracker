@@ -1,0 +1,24 @@
+/* Suprasuta shared theme: tokens and rashi-style cards, taken from the Suprasuta Astrology web app so the family looks alike.
+   Cards take a colour per group (fire, earth, air, water) with a lit gradient, a coloured top edge and a soft glow on hover. */
+:root{color-scheme:light dark;
+--ink:#15171f;--ink-soft:#4b5262;--ink-faint:#7b8496;--paper:#f6f7fb;--paper-deep:#eceff7;--raised:#fff;--line:#e3e7f0;--line-strong:#c7cede;
+--accent:#c2620f;--accent-ink:#fff;--accent-soft:#fdf0e2;--accent-line:#f0cfa9;--accent-2:#5b4cc4;--accent-2-soft:#ecebfb;
+--good:#0f7a4f;--good-soft:#e2f5eb;--bad:#b1362a;--bad-soft:#fde8e4;
+--shadow-sm:0 1px 2px rgb(21 23 31/6%);
+--shadow:0 1px 1px rgb(21 23 31/5%),0 4px 10px -4px rgb(21 23 31/10%),0 18px 38px -18px rgb(21 23 31/22%);
+--edge-light:inset 0 1px 0 rgb(255 255 255/85%);--radius:14px;--radius-lg:22px;
+--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif}
+@media (prefers-color-scheme:dark){:root{--ink:#e9edf7;--ink-soft:#a9b2c6;--ink-faint:#7c869c;--paper:#0c0e15;--paper-deep:#11141d;--raised:#191d29;--line:#262c3a;--line-strong:#3b4356;
+--accent:#f0954a;--accent-ink:#23150a;--accent-soft:#2c2018;--accent-line:#4d3826;--accent-2:#9c8cf0;--accent-2-soft:#221f36;
+--good:#57cb95;--good-soft:#14271f;--bad:#f0918a;--bad-soft:#2b1a1c;
+--shadow-sm:0 1px 2px rgb(0 0 0/45%);--shadow:0 1px 1px rgb(0 0 0/40%),0 4px 12px -4px rgb(0 0 0/55%),0 20px 40px -18px rgb(0 0 0/75%);--edge-light:inset 0 1px 0 rgb(255 255 255/7%)}}
+html{font-size:17px}
+body{margin:0;font-family:var(--sans);color:var(--ink);background:radial-gradient(1100px 520px at 12% -8%,color-mix(in oklab,var(--accent) 14%,transparent),transparent 70%),radial-gradient(900px 480px at 100% 0,color-mix(in oklab,var(--accent-2) 16%,transparent),transparent 70%),var(--paper);min-height:100vh}
+.el-fire{--el:#e0612b}.el-earth{--el:#3f9a4a}.el-air{--el:#3b82c4}.el-water{--el:#1f9a96}
+.card{border:1px solid color-mix(in oklab,var(--el,var(--accent)) 35%,var(--line));border-top:4px solid var(--el,var(--accent));border-radius:var(--radius);padding:.9rem 1rem;
+background:linear-gradient(160deg,color-mix(in oklab,var(--el,var(--accent)) 16%,var(--raised)) 0%,var(--raised) 70%);box-shadow:var(--shadow-sm),var(--edge-light);transition:transform .12s ease,box-shadow .12s ease}
+.card.lift:hover{transform:translateY(-2px);box-shadow:0 6px 18px color-mix(in oklab,var(--el,var(--accent)) 25%,transparent)}
+.badge{display:grid;place-items:center;width:2.3rem;height:2.3rem;border-radius:50%;color:#fff;background:var(--el,var(--accent));font-size:1.2rem}
+button.primary{border:0;border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-weight:650;color:var(--accent-ink);background:linear-gradient(135deg,var(--accent),color-mix(in oklab,var(--accent) 60%,var(--accent-2)));cursor:pointer;box-shadow:var(--shadow-sm)}
+button.primary:hover{filter:brightness(1.06);transform:translateY(-1px);box-shadow:var(--shadow)}
+button.ghost{border:1px solid var(--line-strong);background:var(--raised);color:var(--ink);border-radius:999px;padding:.45rem .95rem;font:inherit;cursor:pointer}

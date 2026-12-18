@@ -1,0 +1,1 @@
+{"name":"suprasuta-job-helper","version":"0.1.0","private":true,"type":"module","description":"Local helper for Suprasuta Job Search & Tracker. No dependencies.","scripts":{"start":"node src/server.js","test":"node src/selftest.js"},"engines":{"node":">=20"}}

@@ -1,0 +1,94 @@
+// Local helper. Listens on this computer only (127.0.0.1). Nothing here talks to Vercel or any Suprasuta server.
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { makeStorage } from './storage.js';
+import { encrypt, decrypt } from './crypto.js';
+import { PROVIDERS, setupKey, ollamaStatus, ollamaPull } from './ai.js';
+import { runSearch } from './search.js';
+import { STATUSES, DEFAULT_SETTINGS, loadJobs, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
+const CONF_DIR = process.env.SUPRASUTA_HOME || path.join(os.homedir(), '.suprasuta-job-tracker');
+const CONF = path.join(CONF_DIR, 'config.json');
+const WEB = path.resolve(HERE, '../../web/public');
+const THEME = path.resolve(HERE, '../../theme/suprasuta-theme.css');
+const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png' };
+
+async function conf() { try { return JSON.parse(await fs.readFile(CONF, 'utf8')); } catch { return { token: crypto.randomBytes(24).toString('hex'), profiles: [], allowedOrigins: [] }; } }
+async function saveConf(c) { await fs.mkdir(CONF_DIR, { recursive: true }); await fs.writeFile(CONF, JSON.stringify(c, null, 1)); }
+const S = { profile: null, st: null, pass: null, keys: [], settings: DEFAULT_SETTINGS, progress: { running: false, kind: '', done: 0, total: 0, note: '', result: '' } };
+
+async function keysSave() { await S.st.write('keys.enc', encrypt({ keys: S.keys }, S.pass)); }
+async function openProfile(c, id, pass) {
+  const p = c.profiles.find((x) => x.id === id); if (!p) throw new Error('Profile not found');
+  if (!pass || pass.length < 6) throw new Error('Use a passphrase of at least 6 characters. It protects your AI keys.');
+  const st = makeStorage(p.storage); let keys = [];
+  const enc = await st.read('keys.enc');
+  if (enc) { try { keys = decrypt(enc, pass).keys || []; } catch { throw new Error('Wrong passphrase.'); } }
+  S.profile = p; S.st = st; S.pass = pass; S.keys = keys;
+  S.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(await st.read('settings.json', '{}')) };
+  if (!enc) await keysSave();
+}
+const mask = (k) => (k ? '••••' + k.slice(-4) : '(none)');
+const need = () => { if (!S.st) throw Object.assign(new Error('Open your profile first.'), { code: 401 }); };
+async function bg(kind, fn) {
+  if (S.progress.running) throw new Error('Another task is running. Wait for it to finish.');
+  S.progress = { running: true, kind, done: 0, total: 0, note: 'Starting', result: '' };
+  (async () => { try { S.progress.result = await fn((p) => Object.assign(S.progress, p)); } catch (e) { S.progress.result = 'Failed: ' + e.message; } S.progress.running = false; })();
+}
+const body = (req) => new Promise((res, rej) => { let d = ''; req.on('data', (c) => { d += c; if (d.length > 2e6) req.destroy(); }); req.on('end', () => { try { res(d ? JSON.parse(d) : {}); } catch { rej(new Error('Bad request body')); } }); });
+
+const routes = {
+  'GET /api/state': async (c) => ({ profiles: c.profiles.map((p) => ({ id: p.id, name: p.name, where: p.storage.type === 'local' ? p.storage.root : p.storage.type })), open: S.profile ? { id: S.profile.id, name: S.profile.name } : null, providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, model: v.model, noKey: !!v.noKey, needsAccount: !!v.needsAccount, needsUrl: !!v.needsUrl }])), statuses: STATUSES }),
+  'POST /api/profile': async (c, b) => {
+    if (!b.name || !b.folder) throw new Error('Give a name and a folder.');
+    const p = { id: crypto.randomBytes(5).toString('hex'), name: String(b.name).slice(0, 40), storage: { type: 'local', root: path.resolve(String(b.folder)) } };
+    await fs.mkdir(p.storage.root, { recursive: true }); c.profiles.push(p); await saveConf(c); return { id: p.id };
+  },
+  'POST /api/open': async (c, b) => { await openProfile(c, b.id, b.passphrase); return { ok: true }; },
+  'GET /api/settings': async () => { need(); return S.settings; },
+  'PUT /api/settings': async (c, b) => { need(); S.settings = { ...DEFAULT_SETTINGS, ...b }; await S.st.write('settings.json', JSON.stringify(S.settings, null, 1)); return S.settings; },
+  'GET /api/text': async (c, b, q) => { need(); const n = { facts: 'facts.md', 'base-cv': 'base-cv.md' }[q.get('name')]; if (!n) throw new Error('Unknown file'); return { text: await S.st.read(n, '') }; },
+  'PUT /api/text': async (c, b, q) => { need(); const n = { facts: 'facts.md', 'base-cv': 'base-cv.md' }[q.get('name')]; if (!n) throw new Error('Unknown file'); await S.st.write(n, String(b.text || '')); return { ok: true }; },
+  'GET /api/keys': async () => { need(); return S.keys.map((k, i) => ({ i, provider: k.provider, model: k.model || PROVIDERS[k.provider]?.model, masked: mask(k.key), tier: k.tier, checked: k.checked })); },
+  'POST /api/keys': async (c, b) => { need(); if (!PROVIDERS[b.provider]) throw new Error('Unknown provider'); if (!b.key && !PROVIDERS[b.provider].noKey) throw new Error('Paste the key.'); const k = await setupKey({ provider: b.provider, key: String(b.key || '').trim(), model: b.model || '', account: b.account || '', url: b.url || '' }); S.keys.push(k); await keysSave(); return { ok: true, model: k.model, tier: k.tier }; },
+  'GET /api/ollama': async () => ollamaStatus(),
+  'POST /api/ollama/pull': async (c, b) => { need(); await bg('model download', async (p) => { await ollamaPull(b.model || 'llama3.2', p); return 'Model ready. Now add Ollama under AI keys.'; }); return { started: true }; },
+  'DELETE /api/keys': async (c, b, q) => { need(); S.keys.splice(Number(q.get('i')), 1); await keysSave(); return { ok: true }; },
+  'POST /api/keys/up': async (c, b) => { need(); const i = Number(b.i); if (i > 0) { [S.keys[i - 1], S.keys[i]] = [S.keys[i], S.keys[i - 1]]; await keysSave(); } return { ok: true }; },
+  'GET /api/jobs': async () => { need(); return { jobs: await loadJobs(S.st) }; },
+  'POST /api/search': async () => { need(); await bg('search', async (p) => { const f = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.`; }); return { started: true }; },
+  'POST /api/score': async (c, b) => { need(); await bg('score', async (p) => `Scored ${await scoreJobs(S.st, S.keys, S.settings, b.ids, p)} roles.`); return { started: true }; },
+  'POST /api/generate': async (c, b) => { need(); const r = await generatePack(S.st, S.keys, S.settings, b.id); return r; },
+  'POST /api/status': async (c, b) => { need(); return await setStatus(S.st, b.id, b.status, b.note); },
+  'GET /api/progress': async () => S.progress,
+  'GET /api/file': async (c, b, q) => { need(); const rel = q.get('path') || ''; if (!/^applications\//.test(rel)) throw new Error('Not allowed'); return { text: await S.st.read(rel, '') }; },
+};
+
+const server = http.createServer(async (req, res) => {
+  const host = (req.headers.host || '').split(':')[0];
+  if (!['localhost', '127.0.0.1'].includes(host)) { res.writeHead(403).end('Local only'); return; } // blocks DNS-rebinding
+  const u = new URL(req.url, 'http://x'); const c = await conf();
+  const send = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  try {
+    if (u.pathname.startsWith('/api/')) {
+      const origin = req.headers.origin;
+      if (origin && origin !== `http://localhost:${PORT}` && origin !== `http://127.0.0.1:${PORT}`) { send(403, { error: 'Origin not allowed' }); return; }
+      if (req.headers['x-suprasuta-token'] !== c.token) { send(401, { error: 'Missing token. Reload the page.' }); return; }
+      const h = routes[`${req.method} ${u.pathname}`]; if (!h) { send(404, { error: 'Not found' }); return; }
+      send(200, await h(c, ['GET', 'DELETE'].includes(req.method) ? {} : await body(req), u.searchParams)); return;
+    }
+    if (u.pathname === '/theme.css') { res.writeHead(200, { 'content-type': 'text/css' }); res.end(await fs.readFile(THEME)); return; }
+    const rel = u.pathname === '/' ? 'index.html' : path.normalize(u.pathname).replace(/^([/\\])+/, '');
+    const f = path.resolve(WEB, rel); if (!f.startsWith(WEB)) { res.writeHead(403).end(); return; }
+    let data = await fs.readFile(f);
+    if (rel === 'index.html') { await saveConf(c); data = Buffer.from(String(data).replace('__TOKEN__', c.token)); }
+    res.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream' }); res.end(data);
+  } catch (e) { send(e.code === 401 ? 401 : 400, { error: e.message }); }
+});
+server.listen(PORT, '127.0.0.1', () => console.log(`Suprasuta Job Search & Tracker running at http://localhost:${PORT}`));

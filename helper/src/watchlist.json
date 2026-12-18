@@ -1,0 +1,230 @@
+[
+ {
+  "company": "GitLab",
+  "kind": "greenhouse",
+  "slug": "gitlab",
+  "jobs": 236
+ },
+ {
+  "company": "Zapier",
+  "kind": "ashby",
+  "slug": "zapier",
+  "jobs": 4
+ },
+ {
+  "company": "Remote.com",
+  "kind": "greenhouse",
+  "slug": "remote",
+  "jobs": 2
+ },
+ {
+  "company": "Oyster",
+  "kind": "ashby",
+  "slug": "oyster",
+  "jobs": 16
+ },
+ {
+  "company": "Canonical",
+  "kind": "greenhouse",
+  "slug": "canonical",
+  "jobs": 320
+ },
+ {
+  "company": "Grafana Labs",
+  "kind": "greenhouse",
+  "slug": "grafanalabs",
+  "jobs": 121
+ },
+ {
+  "company": "Elastic",
+  "kind": "greenhouse",
+  "slug": "elastic",
+  "jobs": 302
+ },
+ {
+  "company": "MongoDB",
+  "kind": "greenhouse",
+  "slug": "mongodb",
+  "jobs": 452
+ },
+ {
+  "company": "Datadog",
+  "kind": "greenhouse",
+  "slug": "datadog",
+  "jobs": 401
+ },
+ {
+  "company": "Twilio",
+  "kind": "greenhouse",
+  "slug": "twilio",
+  "jobs": 102
+ },
+ {
+  "company": "Cloudflare",
+  "kind": "greenhouse",
+  "slug": "cloudflare",
+  "jobs": 552
+ },
+ {
+  "company": "Snowflake",
+  "kind": "ashby",
+  "slug": "snowflake",
+  "jobs": 406
+ },
+ {
+  "company": "Databricks",
+  "kind": "greenhouse",
+  "slug": "databricks",
+  "jobs": 779
+ },
+ {
+  "company": "HubSpot",
+  "kind": "greenhouse",
+  "slug": "hubspotjobs",
+  "jobs": 36
+ },
+ {
+  "company": "Snyk",
+  "kind": "ashby",
+  "slug": "snyk",
+  "jobs": 34
+ },
+ {
+  "company": "Wiz",
+  "kind": "greenhouse",
+  "slug": "wizinc",
+  "jobs": 83
+ },
+ {
+  "company": "Anthropic",
+  "kind": "greenhouse",
+  "slug": "anthropic",
+  "jobs": 716
+ },
+ {
+  "company": "OpenAI",
+  "kind": "ashby",
+  "slug": "openai",
+  "jobs": 900
+ },
+ {
+  "company": "Cohere",
+  "kind": "ashby",
+  "slug": "cohere",
+  "jobs": 125
+ },
+ {
+  "company": "Scale AI",
+  "kind": "greenhouse",
+  "slug": "scaleai",
+  "jobs": 165
+ },
+ {
+  "company": "Palantir",
+  "kind": "lever",
+  "slug": "palantir",
+  "jobs": 311
+ },
+ {
+  "company": "Dataiku",
+  "kind": "greenhouse",
+  "slug": "dataiku",
+  "jobs": 33
+ },
+ {
+  "company": "Redis",
+  "kind": "ashby",
+  "slug": "redis",
+  "jobs": 28
+ },
+ {
+  "company": "Okta",
+  "kind": "greenhouse",
+  "slug": "okta",
+  "jobs": 343
+ },
+ {
+  "company": "Zscaler",
+  "kind": "greenhouse",
+  "slug": "zscaler",
+  "jobs": 347
+ },
+ {
+  "company": "Docker",
+  "kind": "ashby",
+  "slug": "docker",
+  "jobs": 26
+ },
+ {
+  "company": "New Relic",
+  "kind": "greenhouse",
+  "slug": "newrelic",
+  "jobs": 42
+ },
+ {
+  "company": "PagerDuty",
+  "kind": "greenhouse",
+  "slug": "pagerduty",
+  "jobs": 52
+ },
+ {
+  "company": "Miro",
+  "kind": "ashby",
+  "slug": "miro",
+  "jobs": 11
+ },
+ {
+  "company": "Figma",
+  "kind": "greenhouse",
+  "slug": "figma",
+  "jobs": 153
+ },
+ {
+  "company": "Asana",
+  "kind": "greenhouse",
+  "slug": "asana",
+  "jobs": 120
+ },
+ {
+  "company": "Notion",
+  "kind": "ashby",
+  "slug": "notion",
+  "jobs": 169
+ },
+ {
+  "company": "Box",
+  "kind": "greenhouse",
+  "slug": "boxinc",
+  "jobs": 131
+ },
+ {
+  "company": "Smartsheet",
+  "kind": "greenhouse",
+  "slug": "smartsheet",
+  "jobs": 81
+ },
+ {
+  "company": "Qualtrics",
+  "kind": "greenhouse",
+  "slug": "qualtrics",
+  "jobs": 224
+ },
+ {
+  "company": "Toptal",
+  "kind": "lever",
+  "slug": "toptal",
+  "jobs": 22
+ },
+ {
+  "company": "Stripe",
+  "kind": "greenhouse",
+  "slug": "stripe",
+  "jobs": 734
+ },
+ {
+  "company": "Thoughtworks",
+  "kind": "ashby",
+  "slug": "thoughtworks",
+  "jobs": 52
+ }
+]

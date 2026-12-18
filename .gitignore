@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.enc
+config.json
+.suprasuta-job-tracker/
+*.log
+dist/
