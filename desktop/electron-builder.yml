@@ -1,0 +1,29 @@
+appId: in.suprasuta.jobsearch
+productName: Suprasuta Job Search
+copyright: Copyright (c) 2026 Narashiman Krishnamurthy
+directories: { output: release, buildResources: build }
+files: [main.cjs, preload.cjs, package.json, build/icon.ico, build/icon.png]
+extraResources:
+  - { from: core, to: core }
+asar: true
+compression: maximum
+electronLanguages: [en-US]
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableCookieEncryption: true
+  grantFileProtocolExtraPrivileges: false
+win:
+  icon: build/icon.ico
+  target: [{ target: nsis, arch: [x64, arm64] }]
+  artifactName: Suprasuta-Job-Search-Setup-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Suprasuta Job Search
+  deleteAppDataOnUninstall: false

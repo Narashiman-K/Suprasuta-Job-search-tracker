@@ -11,7 +11,7 @@ import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
 import { runSearch } from './search.js';
-import { STATUSES, DEFAULT_SETTINGS, loadJobs, saveJobs, logEvent, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
+import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
@@ -95,10 +95,12 @@ const routes = {
     return { ok: !!first, added: results.filter((r) => r.ok).length, failed: results.filter((r) => !r.ok).length, results, model: first?.model, tier: first?.tier };
   },
   'POST /api/clear-search': async (c, b) => {
-    need(); const jobs = await loadJobs(S.st);
+    need(); return withJobs(S.st, async () => {
+    const jobs = await loadJobs(S.st);
     const keepIf = b.scope === 'all-untouched' ? (j) => j.status !== 'New' && j.status !== 'To review' : (j) => j.status !== 'New'; // default: only roles you never touched
     const kept = jobs.filter(keepIf); await saveJobs(S.st, kept); await logEvent(S.st, { type: 'clear-search', removed: jobs.length - kept.length, scope: b.scope || 'new' });
     return { removed: jobs.length - kept.length, kept: kept.length };
+    });
   },
   'DELETE /api/profile': async (c, b, q) => {
     const id = q.get('id'); if (!c.profiles.some((p) => p.id === id)) throw new Error('Connection not found');
@@ -159,7 +161,7 @@ const server = http.createServer(async (req, res) => {
       send(200, await h(c, ['GET', 'DELETE'].includes(req.method) ? {} : await body(req), u.searchParams)); return;
     }
     if (u.pathname === '/oauth/callback' || (u.pathname === '/' && u.searchParams.get('state') && (u.searchParams.get('code') || u.searchParams.get('error')))) { // the cloud sign-in page sends the browser back here
-      const page = (t, ok) => { res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' }); res.end(ok ? '<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Connected</h2><p>You can close this window.</p><script>if(window.opener){window.close()}else{location.replace("/")}</script>' : `<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Could not connect</h2><p>${t.replace(/[<>&]/g, '')}</p><p><a href="/">Back to the app</a></p>`); };
+      const page = (t, ok) => { res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' }); res.end(ok ? '<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Connected</h2><p>You can close this window and go back to the app.</p><script>if(window.opener){window.close()}else if(!DESKTOP){location.replace("/")}</script>'.replace('DESKTOP',process.env.SUPRASUTA_DESKTOP?'true':'false') : `<body style="font-family:sans-serif;max-width:34rem;margin:3rem auto"><h2>Could not connect</h2><p>${t.replace(/[<>&]/g, '')}</p><p><a href="/">Back to the app</a></p>`); };
       try {
         if (u.searchParams.get('error')) throw new Error(u.searchParams.get('error_description') || 'Sign-in was cancelled.');
         const a = await finishAuth(u.searchParams.get('state'), u.searchParams.get('code'));

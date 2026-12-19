@@ -11,3 +11,7 @@ oauth.local.json
 Resources/
 *client_secret*.json
 oauth.build.json
+
+desktop/core/
+desktop/node_modules/
+desktop/release/

@@ -1,0 +1,22 @@
+{
+  "name": "suprasuta-job-search-tracker",
+  "productName": "Suprasuta Job Search",
+  "version": "0.2.0",
+  "description": "Find roles, track applications and write tailored CVs. Your data stays in your own storage.",
+  "author": {
+    "name": "Narashiman Krishnamurthy"
+  },
+  "license": "UNLICENSED",
+  "main": "main.cjs",
+  "scripts": {
+    "postinstall": "node node_modules/electron/install.js",
+    "stage": "node ../installers/stage.mjs core",
+    "start": "npm run stage && electron .",
+    "dist": "npm run stage && node scripts/package.mjs"
+  },
+  "devDependencies": {
+    "electron": "^44.5.1",
+    "electron-builder": "^26.0.12",
+    "rcedit": "^5.0.2"
+  }
+}

@@ -3,29 +3,43 @@ import { humanize, WRITING_RULES } from './humanize.js';
 export const STATUSES = ['New', 'To review', 'Apply', 'Applied', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Skip'];
 export const DEFAULT_SETTINGS = { titles: ['implementation', 'delivery', 'solution', 'customer success', 'technical consultant'], exclude: [], locations: ['India'], allowRemote: true, skipCompanies: [], ghostedAfterDays: 14, british: true, rotateKeys: true };
 const slug = (s) => String(s).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
-export async function loadJobs(st) { try { return JSON.parse(await st.read('data/jobs.json', '[]')); } catch { return []; } }
+// A damaged jobs file must stop the app, never be read as "no roles": the next save would overwrite the real data with an empty list.
+export async function loadJobs(st) {
+  const raw = await st.read('data/jobs.json', '[]');
+  try { const jobs = JSON.parse(raw); if (Array.isArray(jobs)) return jobs; } catch { /* reported below */ }
+  throw new Error('Your roles file (data/jobs.json) is damaged, so nothing was changed. Restore it from a backup such as jobs.json.bak-before-migration, then try again.');
+}
+// Read, change and save the roles one task at a time, so a search and a status click can never overwrite each other.
+const queues = new WeakMap();
+export function withJobs(st, fn) {
+  const prev = queues.get(st) || Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  queues.set(st, run.catch(() => {}));
+  return run;
+}
 export const saveJobs = (st, jobs) => st.write('data/jobs.json', JSON.stringify(jobs, null, 1));
 export const logEvent = (st, e) => st.append('data/history.jsonl', JSON.stringify({ at: new Date().toISOString(), ...e }) + '\n');
-export async function addNew(st, found) {
+export const addNew = (st, found) => withJobs(st, async () => {
   const jobs = await loadJobs(st), have = new Set(jobs.map((j) => j.id));
   const fresh = found.filter((j) => !have.has(j.id)).map((j) => ({ ...j, status: 'New', score: null, found: new Date().toISOString().slice(0, 10) }));
   await saveJobs(st, [...fresh, ...jobs]);
   await logEvent(st, { type: 'search', added: fresh.length });
   return fresh.length;
-}
-export async function setStatus(st, id, status, note = '') {
+});
+export const setStatus = (st, id, status, note = '') => withJobs(st, async () => {
   if (!STATUSES.includes(status)) throw new Error('Unknown status');
   const jobs = await loadJobs(st), j = jobs.find((x) => x.id === id);
   if (!j) throw new Error('Role not found');
   j.status = status; j.changed = new Date().toISOString().slice(0, 10); if (note) j.note = note;
   await saveJobs(st, jobs); await logEvent(st, { type: 'status', id, company: j.company, title: j.title, status, note });
   return j;
-}
-export async function markGhosted(st, days) {
+});
+export const markGhosted = (st, days) => withJobs(st, async () => {
   const jobs = await loadJobs(st), cut = Date.now() - days * 864e5; let n = 0;
   for (const j of jobs) if (j.status === 'Applied' && j.changed && new Date(j.changed).getTime() < cut) { j.status = 'Ghosted'; n++; }
-  if (n) await saveJobs(st, jobs); return n;
-}
+  if (n) await saveJobs(st, jobs);
+  return n;
+});
 function quick(job, settings) { // fallback score with no AI: how many of the user's target words appear
   const t = (job.title + ' ' + job.desc.slice(0, 1500)).toLowerCase();
   const hits = (settings.titles || []).filter((w) => t.includes(w.toLowerCase())).length;

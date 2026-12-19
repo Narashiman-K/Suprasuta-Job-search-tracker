@@ -31,24 +31,23 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           @{ google = @{ clientId = $env:GOOGLE_CLIENT_ID; clientSecret = $env:GOOGLE_CLIENT_SECRET }; microsoft = @{ clientId = '0d99c373-b953-489d-b7d6-99dc5f604661' } } | ConvertTo-Json -Depth 4 | Set-Content helper/src/oauth.build.json
-      - name: Stage app and Node
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Test the helper
+        run: node --test helper/test/smoke.test.mjs
+      - name: Build Windows installers (x64 and ARM64)
         shell: pwsh
+        working-directory: desktop
         run: |
-          node installers/stage.mjs dist/app
-          Invoke-WebRequest "https://nodejs.org/dist/v$env:NODE_VERSION/node-v$env:NODE_VERSION-win-x64.zip" -OutFile node.zip
-          Expand-Archive node.zip -DestinationPath nodetmp
-          New-Item -ItemType Directory dist/node | Out-Null
-          Copy-Item "nodetmp/node-v$env:NODE_VERSION-win-x64/node.exe" dist/node/
-      - name: Build Setup.exe
-        shell: pwsh
-        run: |
-          choco install innosetup -y --no-progress
           $v = "${{ github.ref_name }}".TrimStart('v'); if (-not $v -or $v -eq 'main') { $v = '0.0.0' }
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installers/windows/setup.iss /DAppVersion=$v /DStage=$((Resolve-Path dist).Path)
+          npm install --include=dev --no-audit --no-fund
+          npm run stage
+          npx electron-builder --win --x64 --arm64 --config.extraMetadata.version=$v
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
-          path: dist/Suprasuta-Job-Search-Setup.exe
+          path: desktop/release/*.exe
   mac:
     runs-on: macos-latest
     strategy:
