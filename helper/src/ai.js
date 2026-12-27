@@ -46,13 +46,14 @@ export const configureAi = (o = {}) => { if ('rotate' in o) ROTATE = !!o.rotate;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function complete(keys, messages, opts) {
   if (!keys?.length) throw new Error('No AI key added yet. Add one in Settings.');
+  if (opts?.steady) { const size = messages.filter((m) => m.role === 'user').reduce((n, m) => n + m.content.length, 0), room = (k) => k.provider === 'gemini' || (LIMITS[k.tier] ?? 25000) >= size; keys = keys.map((k) => ({ ...k, cut: !room(k) })).sort((a, b) => a.cut - b.cut); } // the same key each time, and first one that can read the whole text
   const errors = []; let waited = false;
   for (let pass = 0; pass < 2; pass++) {
     let limited = 0, wait = 0;
-    const start = ROTATE && keys.length > 1 ? (TURN++) % keys.length : 0; // spread the load so every key's free allowance gets used
+    const start = ROTATE && !opts?.steady && keys.length > 1 ? (TURN++) % keys.length : 0; // spread the load so every key's free allowance gets used
     for (const k of [...keys.slice(start), ...keys.slice(0, start)]) {
       for (const model of [k.model, ...(k.alts || [])]) {
-        try { return { text: await callOne({ ...k, model: model || k.model }, messages, opts), used: k.provider }; }
+        try { return { text: await callOne({ ...k, model: model || k.model }, messages, opts), used: k.provider, cut: !!k.cut }; }
         catch (e) {
           const msg = String(e.message).replace(k.key || '\0', '[key]');
           if (/^429|rate limit|quota/i.test(msg)) { limited++; const m = msg.match(/try again in (?:(\d+)m)?(?:(\d+(?:\.\d+)?)s)?/i); wait = Math.max(wait, m ? (Number(m[1] || 0) * 60 + Number(m[2] || 0)) * 1000 : 8000); if (pass) errors.push(`${k.provider} ${model}: ${msg}`); continue; }

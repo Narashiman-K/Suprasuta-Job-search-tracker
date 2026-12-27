@@ -11,7 +11,7 @@ import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
 import { runSearch, CAREER_LINKS } from './search.js';
-import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, removeJobs, undoRemove, loadRemoved, setStatus, markGhosted, migrateStatuses, scoreJobs, readAdvert, addOwn, generatePack } from './core.js';
+import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, removeJobs, undoRemove, restoreJobs, loadRemoved, setStatus, markGhosted, migrateStatuses, scoreJobs, readAdvert, addOwn, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
@@ -136,11 +136,13 @@ const routes = {
   'GET /api/jobs': async () => { need(); return { jobs: await loadJobs(S.st), removed: (await loadRemoved(S.st)).length }; },
   'POST /api/remove': async (c, b) => { need(); if (!Array.isArray(b.ids)) throw new Error('No roles given'); return removeJobs(S.st, b.ids); },
   'POST /api/undo-remove': async () => { need(); return undoRemove(S.st); },
+  'GET /api/removed': async () => { need(); return { jobs: (await loadRemoved(S.st)).map(({ id, company, title, location, score, url }) => ({ id, company, title, location, score, url })) }; },
+  'POST /api/restore': async (c, b) => { need(); if (!Array.isArray(b.ids)) throw new Error('No roles given'); return restoreJobs(S.st, b.ids); },
   'POST /api/search': async () => { need(); await bg('search', async (p) => { const { jobs: f, failed } = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.${failed.length ? ` No answer from: ${failed.join(', ')}.` : ''}`; }); return { started: true }; },
   'POST /api/score': async (c, b) => {
     need();
     if (b.ids) { const r = await scoreJobs(S.st, S.keys, S.settings, b.ids); if (!r.scored) throw new Error(r.error || 'Role not found'); return r; } // one role, also while a longer task runs
-    await bg('score', async (p) => { const r = await scoreJobs(S.st, S.keys, S.settings, null, p); return `Scored ${r.scored} roles.${r.left ? ` ${r.left} could not be scored, press Score new roles to try them again. ${r.error}` : ''}`; }); return { started: true };
+    await bg('score', async (p) => { const r = await scoreJobs(S.st, S.keys, S.settings, null, p, !!b.old); return `Scored ${r.scored} roles.${r.left ? ` ${r.left} could not be scored, press the same button to try them again. ${r.error}` : ''}`; }); return { started: true };
   },
   'POST /api/read-advert': async (c, b) => { need(); if (!S.keys.length) throw new Error('Add an AI key first, or fill in the boxes yourself.'); return readAdvert(S.keys, String(b.text || '')); },
   'POST /api/add-job': async (c, b) => { need(); return addOwn(S.st, b); },

@@ -75,12 +75,12 @@ test('removed roles stay away in the next search and can be brought back', async
   assert.ok((await call('GET', '/api/jobs')).json.jobs.every((j) => !('removedAt' in j)));
 });
 test('new statuses, scoring without waste, and adding a LinkedIn job', async () => {
-  const D = path.join(tmp, 'd'), f = path.join(D, 'data/jobs.json'), read = async () => JSON.parse(await fs.readFile(f, 'utf8')); let calls = 0, down = false, during = null;
+  const D = path.join(tmp, 'd'), f = path.join(D, 'data/jobs.json'), read = async () => JSON.parse(await fs.readFile(f, 'utf8')); let calls = 0, down = false, during = null, sent = '';
   const ai = http.createServer((q, r) => { let d = ''; q.on('data', (c) => { d += c; }).on('end', async () => {
     if (q.method === 'GET') return r.end(JSON.stringify({ data: [{ id: 'gpt-oss-120b' }] }));
-    const m = JSON.parse(d).messages, scoring = /score job fit/.test(m[0].content); if (scoring) { calls++; const x = during; during = null; await x?.(); }
+    const m = JSON.parse(d).messages, scoring = /compare one job advert/.test(m[0].content); if (scoring) { calls++; sent = m[1].content; const x = during; during = null; await x?.(); }
     if (scoring && down) { r.statusCode = 500; return r.end('down'); }
-    r.end(JSON.stringify({ choices: [{ message: { content: scoring ? '{"score":4,"verdict":"Good"}' : /read a job advert/.test(m[0].content) ? '{"title":"Delivery Lead","company":"Acme","location":"Pune, India","contact":"Zoe"}' : /LinkedIn/.test(m[0].content) ? 'Hi [Name], a.\n---\nHi [Name], b.' : /tracking system/.test(m[0].content) ? '{"keywords":[]}' : '# Ann Lee' }, finish_reason: 'stop' }] })); }); });
+    r.end(JSON.stringify({ choices: [{ message: { content: scoring ? JSON.stringify({ work: 'same', level: 'right', verdict: 'Good', needs: [{ need: 'Delivery', kind: 'must', match: 'met', evidence: 'Facts' }, { need: 'Cloud', kind: 'must', match: 'similar', evidence: 'last fact' }, { need: 'Dialer', kind: 'nice', match: 'met', evidence: 'ran dialer systems' }] }) : /read a job advert/.test(m[0].content) ? '{"title":"Delivery Lead","company":"Acme","location":"Pune, India","contact":"Zoe"}' : /LinkedIn/.test(m[0].content) ? 'Hi [Name], a.\n---\nHi [Name], b.' : /tracking system/.test(m[0].content) ? '{"keywords":[]}' : '# Ann Lee' }, finish_reason: 'stop' }] })); }); });
   await new Promise((ok) => ai.listen(0, '127.0.0.1', ok)); const back = (await call('GET', '/api/state')).json.open.id;
   try {
     await fs.mkdir(path.dirname(f), { recursive: true }); const old = JSON.stringify([{ ...job(1, 'To review'), note: 'n', changed: '2026-12-02' }, job(2, 'Apply'), job(3, 'Offer'), { ...job(4), score: 2 }, job(5), job(6, 'Applied')]); await fs.writeFile(f, old);
@@ -88,13 +88,19 @@ test('new statuses, scoring without waste, and adding a LinkedIn job', async () 
     assert.deepEqual((await read()).map((j) => j.status), ['In review', 'In review', 'Received offer', 'New', 'New', 'Applied']); assert.equal((await read())[0].note + (await read())[0].changed, 'n2026-12-02');
     const baks = async () => (await fs.readdir(path.dirname(f))).filter((n) => n.includes('bak-before-new-statuses')); assert.equal(await fs.readFile(path.join(path.dirname(f), (await baks())[0]), 'utf8'), old);
     await call('POST', '/api/open', { id, passphrase: 'secret1' }); assert.equal((await baks()).length, 1);
-    await call('PUT', '/api/text?name=facts', { text: 'Facts.' }); const k = await call('POST', '/api/keys', { provider: 'custom', key: 'k', url: `http://127.0.0.1:${ai.address().port}/chat/completions` }); assert.equal(k.status, 200, k.json.error);
-    const bulk = async () => { calls = 0; await call('POST', '/api/score', {}); for (;;) { const p = (await call('GET', '/api/progress')).json; if (!p.running) return p.result; await new Promise((r) => setTimeout(r, 30)); } };
+    await call('PUT', '/api/text?name=facts', { text: 'Facts. ' + 'word '.repeat(3000) + 'last fact' }); const k = await call('POST', '/api/keys', { provider: 'custom', key: 'k', url: `http://127.0.0.1:${ai.address().port}/chat/completions` }); assert.equal(k.status, 200, k.json.error);
+    const bulk = async (b = {}) => { calls = 0; await call('POST', '/api/score', b); for (;;) { const p = (await call('GET', '/api/progress')).json; if (!p.running) return p.result; await new Promise((r) => setTimeout(r, 30)); } };
     down = true; assert.match(await bulk(), /^Scored 0 roles\. 3 could not/); assert.equal((await read())[4].score ?? null, null); down = false;
     during = () => call('POST', '/api/status', { id: 'id5', status: 'Skip' }); // the user changes a role while the AI is reading it
     assert.equal(await bulk(), 'Scored 3 roles.'); assert.equal(calls, 3); assert.equal((await read())[4].status, 'Skip'); assert.equal((await read())[5].score ?? null, null);
     assert.equal(await bulk(), 'Scored 0 roles.'); assert.equal(calls, 0);
     assert.equal((await call('POST', '/api/score', { ids: ['id4'] })).json.scored, 1); assert.equal((await read())[3].status, 'In review');
+    assert.ok(sent.endsWith('last fact'), 'the AI gets all the facts');
+    const s4 = (await read())[3]; assert.equal(s4.score, 4.4); assert.equal(s4.needs[2].match, 'missing', 'proof that is not in the facts does not count'); assert.ok(s4.basis.short);
+    const now = await read(); Object.assign(now[0], { score: 2, desc: 'x'.repeat(400) }); delete now[0].basis; await fs.writeFile(f, JSON.stringify(now)); // scored by an older version
+    assert.equal(await bulk(), 'Scored 0 roles.'); assert.equal(await bulk({ old: true }), 'Scored 1 roles.'); assert.equal((await read())[0].score, 4.4); assert.equal((await read())[0].note, 'n');
+    await call('POST', '/api/remove', { ids: ['id1', 'id2'] }); assert.equal((await call('GET', '/api/removed')).json.jobs.length, 2);
+    assert.equal((await call('POST', '/api/restore', { ids: ['id2'] })).json.restored, 1); assert.ok((await read()).some((j) => j.id === 'id2')); assert.equal((await call('POST', '/api/undo-remove', {})).json.restored, 1);
     const text = 'Delivery Lead Acme Pune, Maharashtra, India. ' + 'About the job. '.repeat(20), got = (await call('POST', '/api/read-advert', { text })).json;
     assert.deepEqual(got, { title: 'Delivery Lead', company: 'Acme', location: 'Pune, India', contact: '' }); // Zoe is not in the text, so she is not made up
     const add = (x) => call('POST', '/api/add-job', { ...got, desc: text, contact: 'Ravi', url: 'https://www.linkedin.com/jobs/search/?currentJobId=42&x=1', ...x });
@@ -104,6 +110,21 @@ test('new statuses, scoring without waste, and adding a LinkedIn job', async () 
     const g = await call('POST', '/api/generate', { id: j.id }); assert.equal(g.status, 200, g.json.error); assert.match(await fs.readFile(path.join(D, g.json.dir, 'message.md'), 'utf8'), /Hi Ravi, a\.[\s\S]*Hi Ravi, b\./);
     await call('POST', '/api/remove', { ids: [j.id] }); assert.equal((await add({})).json.added, true); assert.equal((await call('GET', '/api/jobs')).json.removed, 0);
   } finally { ai.close(); await call('POST', '/api/open', { id: back, passphrase: 'secret1' }); }
+});
+test('scoring sum: similar work counts, blockers and other professions stay low', async () => {
+  const { rate } = await import('../src/core.js'); const facts = 'Led implementation projects and passed the Kofax certificate in 10 days';
+  const n = (match, kind = 'must') => ({ need: 'x', kind, match, evidence: match === 'missing' ? '' : 'implementation projects' }), go = (needs, o = {}, s) => rate({ work: 'same', level: 'right', needs, ...o }, facts, s).score;
+  assert.equal(go([n('met'), n('met'), n('met')]), 5); assert.equal(go([n('similar'), n('similar'), n('similar')]), 4.4); assert.equal(go([n('met'), n('met'), n('met'), n('met'), n('met'), n('met'), n('met'), n('missing')]), 3.9, 'no top score with a must-have missing');
+  assert.ok(go([n('similar'), n('similar'), n('similar')], {}, { similar: false }) < 3.5);
+  assert.ok(go([n('met'), n('met'), n('missing', 'nice')]) > go([n('met'), n('met'), n('missing')]), 'a missing nice-to-have costs less');
+  assert.equal(go([n('met'), n('met'), n('met'), n('missing', 'blocker')]), 2.4); assert.equal(go([n('met'), n('met'), n('met')], { work: 'different' }), 2);
+  assert.throws(() => rate({ score: 5 }, facts));
+});
+test('advert details are read from the page data that sites publish for search engines', async () => {
+  const { readPosting } = await import('../src/search.js');
+  const page = (x) => `<script type="application/ld+json">${JSON.stringify(x)}</script>`, p = { '@type': 'JobPosting', title: 'Delivery &amp; Ops Lead', datePosted: '2026-12-01', description: '&lt;p&gt;Run projects&lt;/p&gt;', jobLocation: [{ address: { addressLocality: 'Pune', addressCountry: 'IN' } }] };
+  assert.deepEqual(readPosting(page({ '@graph': [{ '@type': 'WebPage' }, p] })), { title: 'Delivery & Ops Lead', loc: 'Pune, India', desc: 'Run projects', posted: '2026-12-01' });
+  assert.equal(readPosting('<html></html>'), null);
 });
 test('a damaged roles file is reported, never overwritten', async () => {
   await fs.writeFile(path.join(A, 'data/jobs.json'), '{ broken');
