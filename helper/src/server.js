@@ -11,7 +11,7 @@ import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
 import { runSearch, CAREER_LINKS } from './search.js';
-import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
+import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, removeJobs, undoRemove, loadRemoved, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
@@ -132,7 +132,9 @@ const routes = {
   'POST /api/ollama/pull': async (c, b) => { need(); await bg('model download', async (p) => { await ollamaPull(b.model || 'llama3.2', p); return 'Model ready. Now add Ollama under AI keys.'; }); return { started: true }; },
   'DELETE /api/keys': async (c, b, q) => { need(); S.keys.splice(Number(q.get('i')), 1); await keysSave(); return { ok: true }; },
   'POST /api/keys/up': async (c, b) => { need(); const i = Number(b.i); if (i > 0) { [S.keys[i - 1], S.keys[i]] = [S.keys[i], S.keys[i - 1]]; await keysSave(); } return { ok: true }; },
-  'GET /api/jobs': async () => { need(); return { jobs: await loadJobs(S.st) }; },
+  'GET /api/jobs': async () => { need(); return { jobs: await loadJobs(S.st), removed: (await loadRemoved(S.st)).length }; },
+  'POST /api/remove': async (c, b) => { need(); if (!Array.isArray(b.ids)) throw new Error('No roles given'); return removeJobs(S.st, b.ids); },
+  'POST /api/undo-remove': async () => { need(); return undoRemove(S.st); },
   'POST /api/search': async () => { need(); await bg('search', async (p) => { const { jobs: f, failed } = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.${failed.length ? ` No answer from: ${failed.join(', ')}.` : ''}`; }); return { started: true }; },
   'POST /api/score': async (c, b) => { need(); await bg('score', async (p) => `Scored ${await scoreJobs(S.st, S.keys, S.settings, b.ids, p)} roles.`); return { started: true }; },
   'POST /api/generate': async (c, b) => { need(); const r = await generatePack(S.st, S.keys, S.settings, b.id); return r; },

@@ -20,8 +20,29 @@ export function withJobs(st, fn) {
 }
 export const saveJobs = (st, jobs) => st.write('data/jobs.json', JSON.stringify(jobs, null, 1));
 export const logEvent = (st, e) => st.append('data/history.jsonl', JSON.stringify({ at: new Date().toISOString(), ...e }) + '\n');
+// Roles the user removed. They are kept here so a later search does not bring them back, and so a removal can be undone.
+export async function loadRemoved(st) {
+  try { const x = JSON.parse(await st.read('data/removed.json', '[]')); if (Array.isArray(x)) return x; } catch { /* reported below */ }
+  throw new Error('Your list of removed roles (data/removed.json) is damaged, so nothing was changed.');
+}
+const saveRemoved = (st, x) => st.write('data/removed.json', JSON.stringify(x, null, 1));
+export const removeJobs = (st, ids) => withJobs(st, async () => {
+  const jobs = await loadJobs(st), gone = await loadRemoved(st), pick = new Set(ids), out = jobs.filter((j) => pick.has(j.id));
+  if (!out.length) return { removed: 0 };
+  const removedAt = new Date().toISOString(), back = new Set(out.map((j) => j.id));
+  await saveRemoved(st, [...out.map((j) => ({ ...j, removedAt })), ...gone.filter((j) => !back.has(j.id))]); // saved here first, so a crash in between loses nothing
+  await saveJobs(st, jobs.filter((j) => !pick.has(j.id))); await logEvent(st, { type: 'remove', removed: out.length });
+  return { removed: out.length };
+});
+export const undoRemove = (st) => withJobs(st, async () => { // brings back the latest removal, and the one before it if pressed again
+  const jobs = await loadJobs(st), gone = await loadRemoved(st), at = gone[0]?.removedAt, have = new Set(jobs.map((j) => j.id));
+  const back = gone.filter((j) => j.removedAt === at);
+  await saveJobs(st, [...back.filter((j) => !have.has(j.id)).map(({ removedAt, ...j }) => j), ...jobs]);
+  await saveRemoved(st, gone.filter((j) => j.removedAt !== at)); await logEvent(st, { type: 'undo-remove', restored: back.length });
+  return { restored: back.length };
+});
 export const addNew = (st, found) => withJobs(st, async () => {
-  const jobs = await loadJobs(st), have = new Set(jobs.map((j) => j.id));
+  const jobs = await loadJobs(st), have = new Set([...jobs, ...await loadRemoved(st)].map((j) => j.id));
   const fresh = found.filter((j) => !have.has(j.id)).map((j) => ({ ...j, status: 'New', score: null, found: new Date().toISOString().slice(0, 10) }));
   await saveJobs(st, [...fresh, ...jobs]);
   await logEvent(st, { type: 'search', added: fresh.length });

@@ -63,6 +63,17 @@ test('CV pack: Word files, recruiter message, keyword check, and a cut-off reply
     assert.deepEqual(await fs.readFile(path.join(B + '2', r.json.dir, 'Ann Lee CV.docx')), docx); // copied byte for byte
   } finally { ai.close(); }
 });
+test('removed roles stay away in the next search and can be brought back', async () => {
+  const { addNew } = await import('../src/core.js'), { makeStorage } = await import('../src/storage.js');
+  const ids = async () => (await call('GET', '/api/jobs')).json.jobs.map((j) => j.id).sort(), before = await ids(), two = before.slice(0, 2);
+  assert.equal((await call('POST', '/api/remove', {})).status, 400);
+  assert.equal((await call('POST', '/api/remove', { ids: two })).json.removed, 2); assert.equal((await call('POST', '/api/remove', { ids: [before[2]] })).json.removed, 1);
+  assert.deepEqual(await ids(), before.slice(3));
+  assert.equal(await addNew(makeStorage({ type: 'local', root: A }), two.map((id) => ({ id }))), 0);
+  assert.equal((await call('POST', '/api/undo-remove', {})).json.restored, 1); assert.equal((await call('POST', '/api/undo-remove', {})).json.restored, 2);
+  assert.deepEqual(await ids(), before); assert.equal((await call('GET', '/api/jobs')).json.removed, 0);
+  assert.ok((await call('GET', '/api/jobs')).json.jobs.every((j) => !('removedAt' in j)));
+});
 test('a damaged roles file is reported, never overwritten', async () => {
   await fs.writeFile(path.join(A, 'data/jobs.json'), '{ broken');
   const r = await call('POST', '/api/status', { id: 'id1', status: 'Applied' }); assert.equal(r.status, 400);
