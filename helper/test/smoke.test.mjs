@@ -121,12 +121,14 @@ test('scoring sum: similar work counts, blockers and other professions stay low'
   assert.throws(() => rate({ score: 5 }, facts));
 });
 test('advert details are read from the page data that sites publish for search engines', async () => {
-  const { readPosting, plainPosting } = await import('../src/search.js');
+  const { readPosting, plainPosting, loosePosting } = await import('../src/search.js');
   const page = (x) => `<script type="application/ld+json">${JSON.stringify(x)}</script>`, p = { '@type': 'JobPosting', title: 'Delivery &amp; Ops Lead', datePosted: '2026-12-01', description: '&lt;p&gt;Run projects&lt;/p&gt;', jobLocation: [{ address: { addressLocality: 'Pune', addressCountry: 'IN' } }] };
   assert.deepEqual(readPosting(page({ '@graph': [{ '@type': 'WebPage' }, p] })), { title: 'Delivery & Ops Lead', loc: 'Pune, India', desc: 'Run projects', posted: '2026-12-01' });
   assert.equal(readPosting('<html></html>'), null);
   const plain = plainPosting('<span itemprop="title">Solution Architect II</span><span itemprop="description"><p>Design things</p></span>', 'https://jobs.x.com/job/Pune-Solution-Architect-II-MH-411001/123-en_US/');
   assert.deepEqual([plain.title, plain.loc, plain.desc], ['Solution Architect II', 'Pune Mh', 'Design things']);
+  const ad = loosePosting('<nav>Menu</nav><main><h1>Support Engineer</h1><p>' + 'Help customers. '.repeat(40) + '</p></main>', 'https://x.com/a#' + encodeURIComponent('Support Engineer Pune, India'));
+  assert.deepEqual([ad.title, ad.loc, ad.desc.includes('Menu')], ['Support Engineer', 'Pune, India', false]); assert.equal(loosePosting('<h1>Hi</h1>', 'https://x.com/a#Hi'), null);
 });
 test('one advert under two addresses is one role, and a removed one stays removed', async () => {
   const { addNew, loadJobs, removeJobs, searchMemory } = await import('../src/core.js'), files = {}, st = { read: async (p, d) => files[p] ?? d, write: async (p, x) => { files[p] = x; }, append: async () => {} };

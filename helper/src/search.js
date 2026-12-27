@@ -41,7 +41,7 @@ export async function board(w, f, terms, places, settings) {
     const fits = urls.filter((u) => { const x = words(u); return want.some((t) => t.every((k) => x.includes(k))) && !/\/(fr|de|es|it|pt|ja|jp|zh|cn|ko|kr|pl|nl)\//i.test(new URL(u).pathname) && (!w.city || f.loc(decodeURIComponent(u).replace(/[-_/]+/g, ' '))) && !settings.known?.has(u) && !settings.unfit?.has(u); });
     // Opens at most 80 adverts per company in one search, the user's places first. Adverts seen before are left out above, so the next search goes on with the rest.
     const inIndia = (u) => (f.loc(words(u)) ? 0 : 1);
-    for (const u of [...new Set(fits)].sort((a, b) => inIndia(a) - inIndia(b)).slice(0, 80)) { const p = await advert(u); if (p && f.title(p.title) && f.loc(p.loc)) out.push({ ...J(w.company, p.title, p.loc, p.url, 'company site', '', p.desc, p.posted), src: u }); else if (p) settings.unfit?.add(u); }
+    for (const u of [...new Set(fits)].sort((a, b) => inIndia(a) - inIndia(b)).slice(0, 80)) { const p = await advert(u, w.loose); if (p && f.title(p.title) && f.loc(p.loc)) out.push({ ...J(w.company, p.title, p.loc, p.url, 'company site', '', p.desc, p.posted), src: u }); else if (p) settings.unfit?.add(u); }
   } else if (QUERY[w.kind]) { // these job systems are too big to download whole, so ask once per job title and place
     const seen = new Set(); let answered = false;
     for (const place of places) for (const term of terms) {
@@ -61,7 +61,7 @@ const words = (u) => { try { u = decodeURIComponent(u); } catch {} return u.toLo
 async function sitemapJobs(list) { // list: one or more addresses separated by spaces, each a sitemap or an ordinary page that links to its adverts
   const todo = list.split(' '), seen = new Set(), urls = []; let ok = false;
   while (todo.length && seen.size < 20) { const u = todo.shift(); if (seen.has(u)) continue; seen.add(u); const t = await tget(u); if (!t) continue; ok = true;
-    if (/<html/i.test(t.slice(0, 2000))) { urls.push(...[...t.matchAll(/href="([^"#]+)"/g)].flatMap((m) => { try { return [new URL(m[1].replace(/&amp;/g, '&'), u).href]; } catch { return []; } })); continue; }
+    if (/<html/i.test(t.slice(0, 2000))) { urls.push(...[...t.matchAll(/<a\b[^>]*?href="([^"#]+)"[^>]*>([\s\S]*?)<\/a>/g)].flatMap((m) => { try { return [new URL(m[1].replace(/&amp;/g, '&'), u).href + '#' + q(strip(m[2]).replace(/\s+/g, ' ').slice(0, 120))]; } catch { return []; } })); continue; } // the link text goes after #, many addresses do not hold the job title
     const locs = [...t.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/gi)].map((m) => m[1].replace(/&amp;/g, '&'));
     if (/<sitemapindex/i.test(t.slice(0, 3000))) todo.push(...locs); else urls.push(...locs); }
   if (!ok) throw new Error('no answer');
@@ -78,7 +78,13 @@ export function readPosting(html) {
   }
   return null;
 }
-const advert = async (u) => { const r = await pull('page', u), p = r && (readPosting(r.text) || plainPosting(r.text, r.url)); return p && { ...p, url: r.url }; };
+const advert = async (u, loose) => { const r = await pull('page', u), p = r && (readPosting(r.text) || plainPosting(r.text, r.url) || (loose ? loosePosting(r.text, u) : null)); return p && { ...p, url: r.url.split('#')[0] }; };
+// Last choice, only for companies marked "loose" in watchlist.json: heading and main text of the advert page, and the place from the text of the link that led there.
+export function loosePosting(t, u) {
+  const title = strip(t.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]).replace(/\s+/g, ' '), link = decodeURIComponent(u.split('#')[1] || ''); if (!title || !link) return null;
+  const clean = t.replace(/<(script|style|nav|header|footer|form|svg|noscript)\b[\s\S]*?<\/\1>/gi, ''), body = clean.match(/<(main|article)\b[\s\S]*<\/\1>/i)?.[0] || clean.slice(Math.max(0, clean.search(/<h1\b/i)));
+  const desc = strip(body).replace(/[ \t]+/g, ' ').replace(/\s*\n\s*/g, '\n'); return desc.length < 500 ? null : { title, loc: link.replace(title, '').replace(/^[\s|,·•-]+/, '').slice(0, 80) || link.slice(0, 80), desc, posted: '' };
+}
 // SuccessFactors pages mark the title and text in the page itself, and put the city before the title in the address.
 export function plainPosting(t, u) {
   const title = strip(String(t || '').match(/(?:itemprop|data-careersite-propertyid)="title"[^>]*>([\s\S]*?)<\//)?.[1]), slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); if (!title) return null;
