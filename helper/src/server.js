@@ -10,7 +10,7 @@ import { testStorage } from './cloud.js';
 import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
-import { runSearch } from './search.js';
+import { runSearch, CAREER_LINKS } from './search.js';
 import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -133,10 +133,11 @@ const routes = {
   'DELETE /api/keys': async (c, b, q) => { need(); S.keys.splice(Number(q.get('i')), 1); await keysSave(); return { ok: true }; },
   'POST /api/keys/up': async (c, b) => { need(); const i = Number(b.i); if (i > 0) { [S.keys[i - 1], S.keys[i]] = [S.keys[i], S.keys[i - 1]]; await keysSave(); } return { ok: true }; },
   'GET /api/jobs': async () => { need(); return { jobs: await loadJobs(S.st) }; },
-  'POST /api/search': async () => { need(); await bg('search', async (p) => { const f = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.`; }); return { started: true }; },
+  'POST /api/search': async () => { need(); await bg('search', async (p) => { const { jobs: f, failed } = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.${failed.length ? ` No answer from: ${failed.join(', ')}.` : ''}`; }); return { started: true }; },
   'POST /api/score': async (c, b) => { need(); await bg('score', async (p) => `Scored ${await scoreJobs(S.st, S.keys, S.settings, b.ids, p)} roles.`); return { started: true }; },
   'POST /api/generate': async (c, b) => { need(); const r = await generatePack(S.st, S.keys, S.settings, b.id); return r; },
   'POST /api/status': async (c, b) => { need(); return await setStatus(S.st, b.id, b.status, b.note); },
+  'GET /api/career-links': async () => ({ links: CAREER_LINKS }),
   'GET /api/progress': async () => S.progress,
   'GET /api/file': async (c, b, q) => { need(); const rel = q.get('path') || ''; if (!/^applications\//.test(rel)) throw new Error('Not allowed'); return { text: await S.st.read(rel, '') }; },
 };

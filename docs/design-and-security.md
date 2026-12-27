@@ -12,7 +12,7 @@
 
 ## Searching
 - Runs only on the user's computer, from the user's own network.
-- Sources: Indeed, Naukri, Glassdoor, remote boards, company career feeds (Greenhouse, Lever, Ashby, Workday, Microsoft, EY and others). Each role keeps the direct apply link to the company's own page where one exists.
+- Sources: Indeed, Naukri, Glassdoor, remote boards, company career feeds (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Oracle, SuccessFactors, Eightfold, Amazon and IBM). Sites that block automated reading, such as Workday, are only linked. Each role keeps the direct apply link to the company's own page where one exists.
 - LinkedIn is import-only (the site blocks automated searches).
 - The app never submits an application. The user applies and then sets the status.
 

@@ -69,3 +69,26 @@ test('a damaged roles file is reported, never overwritten', async () => {
   assert.equal(await fs.readFile(path.join(A, 'data/jobs.json'), 'utf8'), '{ broken');
 });
 test('files outside applications/ cannot be read', async () => { assert.equal((await call('GET', '/api/file?path=../secret')).status, 400); });
+test('search: place filter, company lists, and a silent site is reported', async () => {
+  const { makeFilter, runSearch, CAREER_LINKS } = await import('../src/search.js');
+  const f = makeFilter({ titles: ['delivery'], locations: ['India'], allowRemote: true });
+  for (const l of ['Pune, India', 'Bengaluru', 'Remote', 'Home based - Worldwide', 'Remote/Hybrid']) assert.ok(f.loc(l), l);
+  for (const l of ['London Remote', 'Remote - Texas', 'Hybrid', 'New York; Toronto Remote']) assert.ok(!f.loc(l), l);
+  const list = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '../src/watchlist.json'), 'utf8')), names = list.map((w) => w.kind + w.slug);
+  assert.equal(new Set(names).size, names.length, 'no company twice'); assert.ok(CAREER_LINKS.every((l) => l.url.startsWith('https://') && !list.some((w) => w.company === l.company)));
+  const real = globalThis.fetch, reply = (x) => new Response(typeof x === 'string' ? x : JSON.stringify(x));
+  globalThis.fetch = async (u) => { // stand-in web: one Oracle site, one results-table site, everything else is down
+    u = String(u);
+    if (/ibqbjb.*Requisitions\?/.test(u)) return reply({ items: [{ requisitionList: [{ Id: '7', Title: 'Delivery Lead', PrimaryLocation: 'Pune, India' }, { Id: '8', Title: 'Welder', PrimaryLocation: 'Pune, India' }] }] });
+    if (/ibqbjb.*Details/.test(u)) return reply({ items: [{ ExternalDescriptionStr: '<p>' + 'Run projects. '.repeat(20) + '</p>' }] });
+    if (/birlasoft\.com\/search/.test(u)) return reply('<tr class="data-row"><a href="/job/x/1/" class="jobTitle-link">Delivery Manager</a><span class="jobLocation"> PUNE, IN </span></tr>');
+    if (/birlasoft\.com\/job/.test(u)) return reply('<span itemprop="description"><p>' + 'Lead delivery. '.repeat(20) + '</p></span>');
+    return new Response('', { status: 500 });
+  };
+  const wait = globalThis.setTimeout; globalThis.setTimeout = (fn, ms, ...a) => wait(fn, Math.min(ms, 1), ...a);
+  try {
+    const r = await runSearch({ titles: ['delivery'], locations: ['India'], allowRemote: true });
+    assert.deepEqual(r.jobs.map((j) => [j.company, j.title, j.url]).sort(), [['Birlasoft', 'Delivery Manager', 'https://jobs.birlasoft.com/job/x/1/'], ['Honeywell', 'Delivery Lead', 'https://ibqbjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Honeywell/job/7']]);
+    assert.ok(r.failed.includes('GitLab') && !r.failed.includes('Honeywell'));
+  } finally { globalThis.fetch = real; globalThis.setTimeout = wait; }
+});
