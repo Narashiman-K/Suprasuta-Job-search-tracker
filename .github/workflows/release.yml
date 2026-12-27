@@ -40,14 +40,18 @@ jobs:
         shell: pwsh
         working-directory: desktop
         run: |
-          $v = "${{ github.ref_name }}".TrimStart('v'); if (-not $v -or $v -eq 'main') { $v = '0.0.0' }
+          $v = if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}'.TrimStart('v') } else { (Get-Content package.json -Raw | ConvertFrom-Json).version }
           npm install --include=dev --no-audit --no-fund
           npm run stage
-          npx electron-builder --win --x64 --arm64 --config.extraMetadata.version=$v
+          npx electron-builder --win nsis appx --x64 --arm64 --config.extraMetadata.version=$v
       - uses: actions/upload-artifact@v4
         with:
           name: windows-installer
           path: desktop/release/*.exe
+      - uses: actions/upload-artifact@v4 # for Partner Center only: unsigned until the Store signs it
+        with:
+          name: microsoft-store-packages
+          path: desktop/release/*.appx
   mac:
     runs-on: macos-latest
     strategy:
@@ -78,7 +82,7 @@ jobs:
         run: |
           node installers/stage.mjs dist/app
           curl -fsSL "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-darwin-${{ matrix.arch }}.tar.gz" | tar xz
-          V="${GITHUB_REF_NAME#v}"; [ "$V" = "main" ] && V=0.0.0
+          V="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = "tag" ] || V=$(node -p "require('./desktop/package.json').version")
           bash installers/mac/build-app.sh ${{ matrix.arch }} "node-v$NODE_VERSION-darwin-${{ matrix.arch }}/bin/node" dist/app dist "$V"
       - uses: actions/upload-artifact@v4
         with:
@@ -97,5 +101,7 @@ jobs:
           merge-multiple: true
       - uses: softprops/action-gh-release@v2
         with:
-          files: out/*
+          files: |
+            out/*.exe
+            out/*.dmg
           generate_release_notes: true

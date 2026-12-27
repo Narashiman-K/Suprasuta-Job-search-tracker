@@ -27,3 +27,15 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Suprasuta Job Search
   deleteAppDataOnUninstall: false
+# Microsoft Store package, built by the release workflow. The Store signs it, so it is unsigned here.
+# identityName must match Partner Center > Product identity exactly. Check it there after reserving the name.
+appx:
+  applicationId: SuprasutaJobSearch
+  identityName: Narashiman.SuprasutaJobSearch
+  publisher: CN=005C2E45-50DB-47BC-8A87-8C363696127C
+  publisherDisplayName: Narashiman
+  displayName: Suprasuta Job Search
+  backgroundColor: '#14161d'
+  languages: [en-GB, en-US]
+  showNameOnTiles: true
+  artifactName: Suprasuta-Job-Search-${version}-${arch}.${ext}
