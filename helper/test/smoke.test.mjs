@@ -74,6 +74,37 @@ test('removed roles stay away in the next search and can be brought back', async
   assert.deepEqual(await ids(), before); assert.equal((await call('GET', '/api/jobs')).json.removed, 0);
   assert.ok((await call('GET', '/api/jobs')).json.jobs.every((j) => !('removedAt' in j)));
 });
+test('new statuses, scoring without waste, and adding a LinkedIn job', async () => {
+  const D = path.join(tmp, 'd'), f = path.join(D, 'data/jobs.json'), read = async () => JSON.parse(await fs.readFile(f, 'utf8')); let calls = 0, down = false, during = null;
+  const ai = http.createServer((q, r) => { let d = ''; q.on('data', (c) => { d += c; }).on('end', async () => {
+    if (q.method === 'GET') return r.end(JSON.stringify({ data: [{ id: 'gpt-oss-120b' }] }));
+    const m = JSON.parse(d).messages, scoring = /score job fit/.test(m[0].content); if (scoring) { calls++; const x = during; during = null; await x?.(); }
+    if (scoring && down) { r.statusCode = 500; return r.end('down'); }
+    r.end(JSON.stringify({ choices: [{ message: { content: scoring ? '{"score":4,"verdict":"Good"}' : /read a job advert/.test(m[0].content) ? '{"title":"Delivery Lead","company":"Acme","location":"Pune, India","contact":"Zoe"}' : /LinkedIn/.test(m[0].content) ? 'Hi [Name], a.\n---\nHi [Name], b.' : /tracking system/.test(m[0].content) ? '{"keywords":[]}' : '# Ann Lee' }, finish_reason: 'stop' }] })); }); });
+  await new Promise((ok) => ai.listen(0, '127.0.0.1', ok)); const back = (await call('GET', '/api/state')).json.open.id;
+  try {
+    await fs.mkdir(path.dirname(f), { recursive: true }); const old = JSON.stringify([{ ...job(1, 'To review'), note: 'n', changed: '2026-12-02' }, job(2, 'Apply'), job(3, 'Offer'), { ...job(4), score: 2 }, job(5), job(6, 'Applied')]); await fs.writeFile(f, old);
+    const id = (await call('POST', '/api/profile', { name: 'D', type: 'local', folder: D })).json.id; await call('POST', '/api/open', { id, passphrase: 'secret1' });
+    assert.deepEqual((await read()).map((j) => j.status), ['In review', 'In review', 'Received offer', 'New', 'New', 'Applied']); assert.equal((await read())[0].note + (await read())[0].changed, 'n2026-12-02');
+    const baks = async () => (await fs.readdir(path.dirname(f))).filter((n) => n.includes('bak-before-new-statuses')); assert.equal(await fs.readFile(path.join(path.dirname(f), (await baks())[0]), 'utf8'), old);
+    await call('POST', '/api/open', { id, passphrase: 'secret1' }); assert.equal((await baks()).length, 1);
+    await call('PUT', '/api/text?name=facts', { text: 'Facts.' }); const k = await call('POST', '/api/keys', { provider: 'custom', key: 'k', url: `http://127.0.0.1:${ai.address().port}/chat/completions` }); assert.equal(k.status, 200, k.json.error);
+    const bulk = async () => { calls = 0; await call('POST', '/api/score', {}); for (;;) { const p = (await call('GET', '/api/progress')).json; if (!p.running) return p.result; await new Promise((r) => setTimeout(r, 30)); } };
+    down = true; assert.match(await bulk(), /^Scored 0 roles\. 3 could not/); assert.equal((await read())[4].score ?? null, null); down = false;
+    during = () => call('POST', '/api/status', { id: 'id5', status: 'Skip' }); // the user changes a role while the AI is reading it
+    assert.equal(await bulk(), 'Scored 3 roles.'); assert.equal(calls, 3); assert.equal((await read())[4].status, 'Skip'); assert.equal((await read())[5].score ?? null, null);
+    assert.equal(await bulk(), 'Scored 0 roles.'); assert.equal(calls, 0);
+    assert.equal((await call('POST', '/api/score', { ids: ['id4'] })).json.scored, 1); assert.equal((await read())[3].status, 'In review');
+    const text = 'Delivery Lead Acme Pune, Maharashtra, India. ' + 'About the job. '.repeat(20), got = (await call('POST', '/api/read-advert', { text })).json;
+    assert.deepEqual(got, { title: 'Delivery Lead', company: 'Acme', location: 'Pune, India', contact: '' }); // Zoe is not in the text, so she is not made up
+    const add = (x) => call('POST', '/api/add-job', { ...got, desc: text, contact: 'Ravi', url: 'https://www.linkedin.com/jobs/search/?currentJobId=42&x=1', ...x });
+    assert.equal((await add({ url: 'javascript:alert(1)' })).status, 400); assert.equal((await add({ desc: 'short' })).status, 400); assert.equal((await add({ company: '' })).status, 400);
+    const j = (await add({})).json; assert.equal(j.added, true); assert.deepEqual((await add({ url: 'https://in.linkedin.com/jobs/view/delivery-lead-at-acme-42?trk=x' })).json, { id: j.id, added: false });
+    assert.equal((await read())[0].url, 'https://www.linkedin.com/jobs/view/42/'); assert.equal((await read())[0].source, 'LinkedIn');
+    const g = await call('POST', '/api/generate', { id: j.id }); assert.equal(g.status, 200, g.json.error); assert.match(await fs.readFile(path.join(D, g.json.dir, 'message.md'), 'utf8'), /Hi Ravi, a\.[\s\S]*Hi Ravi, b\./);
+    await call('POST', '/api/remove', { ids: [j.id] }); assert.equal((await add({})).json.added, true); assert.equal((await call('GET', '/api/jobs')).json.removed, 0);
+  } finally { ai.close(); await call('POST', '/api/open', { id: back, passphrase: 'secret1' }); }
+});
 test('a damaged roles file is reported, never overwritten', async () => {
   await fs.writeFile(path.join(A, 'data/jobs.json'), '{ broken');
   const r = await call('POST', '/api/status', { id: 'id1', status: 'Applied' }); assert.equal(r.status, 400);

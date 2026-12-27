@@ -11,7 +11,7 @@ import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
 import { runSearch, CAREER_LINKS } from './search.js';
-import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, removeJobs, undoRemove, loadRemoved, setStatus, markGhosted, scoreJobs, generatePack } from './core.js';
+import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, removeJobs, undoRemove, loadRemoved, setStatus, markGhosted, migrateStatuses, scoreJobs, readAdvert, addOwn, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
@@ -39,6 +39,7 @@ async function openProfile(c, id, pass) {
   S.settings = { ...DEFAULT_SETTINGS, ...JSON.parse(await st.read('settings.json', '{}')) };
   configureAi({ rotate: S.settings.rotateKeys !== false });
   if (!enc) await keysSave();
+  await migrateStatuses(st).catch((e) => console.error(e.message)); // a damaged roles file is reported when the roles load
 }
 const mask = (k) => (k ? '••••' + k.slice(-4) : '(none)');
 const need = () => { if (!S.st) throw Object.assign(new Error('Open your profile first.'), { code: 401 }); };
@@ -97,7 +98,7 @@ const routes = {
   'POST /api/clear-search': async (c, b) => {
     need(); return withJobs(S.st, async () => {
     const jobs = await loadJobs(S.st);
-    const keepIf = b.scope === 'all-untouched' ? (j) => j.status !== 'New' && j.status !== 'To review' : (j) => j.status !== 'New'; // default: only roles you never touched
+    const keepIf = b.scope === 'all-untouched' ? (j) => j.status !== 'New' && j.status !== 'In review' : (j) => j.status !== 'New'; // default: only roles you never touched
     const kept = jobs.filter(keepIf); await saveJobs(S.st, kept); await logEvent(S.st, { type: 'clear-search', removed: jobs.length - kept.length, scope: b.scope || 'new' });
     return { removed: jobs.length - kept.length, kept: kept.length };
     });
@@ -112,7 +113,7 @@ const routes = {
     const open = async (id, pass) => { const p = c.profiles.find((x) => x.id === id); if (!p) throw new Error('Connection not found'); let cfg = p.storage; if (p.storage.enc) { try { cfg = { type: p.storage.type, ...decrypt(p.storage.enc, pass) }; } catch { throw new Error(`Wrong passphrase for "${p.name}".`); } } return { p, st: makeStorage(cfg, async (rt) => { const cc = await conf(); const pp = cc.profiles.find((x) => x.id === id); if (pp) { pp.storage.enc = encrypt({ refreshToken: rt }, pass); await saveConf(cc); } }) }; };
     if (!b.from || !b.to || b.from === b.to) throw new Error('Choose two different connections.');
     const A = await open(b.from, b.fromPass), B = await open(b.to, b.toPass);
-    const rank = { New: 0, 'To review': 1, Apply: 2, Skip: 2, Applied: 3, Ghosted: 3, Rejected: 4, Interview: 5, Offer: 6 };
+    const rank = { New: 0, 'In review': 1, Skip: 2, Applied: 3, Ghosted: 3, Rejected: 4, 'In progress': 5, Interview: 5, 'Received offer': 6 };
     const key = (j) => (j.company + '|' + j.title).toLowerCase().replace(/[^a-z0-9|]/g, '');
     const ja = await loadJobs(A.st), jb = await loadJobs(B.st), map = new Map(jb.map((j) => [key(j), j]));
     let added = 0, merged = 0, files = 0;
@@ -136,7 +137,13 @@ const routes = {
   'POST /api/remove': async (c, b) => { need(); if (!Array.isArray(b.ids)) throw new Error('No roles given'); return removeJobs(S.st, b.ids); },
   'POST /api/undo-remove': async () => { need(); return undoRemove(S.st); },
   'POST /api/search': async () => { need(); await bg('search', async (p) => { const { jobs: f, failed } = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.${failed.length ? ` No answer from: ${failed.join(', ')}.` : ''}`; }); return { started: true }; },
-  'POST /api/score': async (c, b) => { need(); await bg('score', async (p) => `Scored ${await scoreJobs(S.st, S.keys, S.settings, b.ids, p)} roles.`); return { started: true }; },
+  'POST /api/score': async (c, b) => {
+    need();
+    if (b.ids) { const r = await scoreJobs(S.st, S.keys, S.settings, b.ids); if (!r.scored) throw new Error(r.error || 'Role not found'); return r; } // one role, also while a longer task runs
+    await bg('score', async (p) => { const r = await scoreJobs(S.st, S.keys, S.settings, null, p); return `Scored ${r.scored} roles.${r.left ? ` ${r.left} could not be scored, press Score new roles to try them again. ${r.error}` : ''}`; }); return { started: true };
+  },
+  'POST /api/read-advert': async (c, b) => { need(); if (!S.keys.length) throw new Error('Add an AI key first, or fill in the boxes yourself.'); return readAdvert(S.keys, String(b.text || '')); },
+  'POST /api/add-job': async (c, b) => { need(); return addOwn(S.st, b); },
   'POST /api/generate': async (c, b) => { need(); const r = await generatePack(S.st, S.keys, S.settings, b.id); return r; },
   'POST /api/status': async (c, b) => { need(); return await setStatus(S.st, b.id, b.status, b.note); },
   'GET /api/career-links': async () => ({ links: CAREER_LINKS }),

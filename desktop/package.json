@@ -1,7 +1,7 @@
 {
   "name": "suprasuta-job-search-tracker",
   "productName": "Suprasuta Job Search",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Find roles, track applications and write tailored CVs. Your data stays in your own storage.",
   "author": {
     "name": "Narashiman Krishnamurthy"
