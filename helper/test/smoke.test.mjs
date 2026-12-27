@@ -121,10 +121,20 @@ test('scoring sum: similar work counts, blockers and other professions stay low'
   assert.throws(() => rate({ score: 5 }, facts));
 });
 test('advert details are read from the page data that sites publish for search engines', async () => {
-  const { readPosting } = await import('../src/search.js');
+  const { readPosting, plainPosting } = await import('../src/search.js');
   const page = (x) => `<script type="application/ld+json">${JSON.stringify(x)}</script>`, p = { '@type': 'JobPosting', title: 'Delivery &amp; Ops Lead', datePosted: '2026-12-01', description: '&lt;p&gt;Run projects&lt;/p&gt;', jobLocation: [{ address: { addressLocality: 'Pune', addressCountry: 'IN' } }] };
   assert.deepEqual(readPosting(page({ '@graph': [{ '@type': 'WebPage' }, p] })), { title: 'Delivery & Ops Lead', loc: 'Pune, India', desc: 'Run projects', posted: '2026-12-01' });
   assert.equal(readPosting('<html></html>'), null);
+  const plain = plainPosting('<span itemprop="title">Solution Architect II</span><span itemprop="description"><p>Design things</p></span>', 'https://jobs.x.com/job/Pune-Solution-Architect-II-MH-411001/123-en_US/');
+  assert.deepEqual([plain.title, plain.loc, plain.desc], ['Solution Architect II', 'Pune Mh', 'Design things']);
+});
+test('one advert under two addresses is one role, and a removed one stays removed', async () => {
+  const { addNew, loadJobs, removeJobs, searchMemory } = await import('../src/core.js'), files = {}, st = { read: async (p, d) => files[p] ?? d, write: async (p, x) => { files[p] = x; }, append: async () => {} };
+  const j = (id, url, src) => ({ id, company: 'X', title: 'Delivery Lead', url, desc: 'd', src });
+  await addNew(st, [j('a', 'https://jobs.x.com/job/Delivery-Lead/55-en_US/'), j('b', 'https://jobs.x.com/job/Other/56-en_US/')]); await removeJobs(st, ['a']);
+  assert.equal(await addNew(st, [j('c', 'https://jobs.x.com/job/Pune-Delivery-Lead/55-en_US/', 'https://jobs.x.com/job/P/900/')]), 0); assert.deepEqual((await loadJobs(st)).map((x) => x.id), ['b']);
+  const s = { titles: ['delivery'] }, m = await searchMemory(st, s); assert.ok(m.known.has('https://jobs.x.com/job/P/900/')); m.unfit.add('u'); await m.save();
+  assert.ok((await searchMemory(st, s)).unfit.has('u')); assert.ok(!(await searchMemory(st, { titles: ['x'] })).unfit.has('u'));
 });
 test('a damaged roles file is reported, never overwritten', async () => {
   await fs.writeFile(path.join(A, 'data/jobs.json'), '{ broken');
@@ -136,6 +146,7 @@ test('search: place filter, company lists, and a silent site is reported', async
   const { makeFilter, runSearch, CAREER_LINKS } = await import('../src/search.js');
   const f = makeFilter({ titles: ['delivery'], locations: ['India'], allowRemote: true });
   for (const l of ['Pune, India', 'Bengaluru', 'Remote', 'Home based - Worldwide', 'Remote/Hybrid']) assert.ok(f.loc(l), l);
+  assert.ok(!f.loc('Indianapolis, Indiana'), 'India is a whole word');
   for (const l of ['London Remote', 'Remote - Texas', 'Hybrid', 'New York; Toronto Remote']) assert.ok(!f.loc(l), l);
   const list = JSON.parse(await fs.readFile(path.resolve(import.meta.dirname, '../src/watchlist.json'), 'utf8')), names = list.map((w) => w.kind + w.slug);
   assert.equal(new Set(names).size, names.length, 'no company twice'); assert.ok(CAREER_LINKS.every((l) => l.url.startsWith('https://') && !list.some((w) => w.company === l.company)));

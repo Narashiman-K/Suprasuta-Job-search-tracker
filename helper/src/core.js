@@ -5,7 +5,7 @@ import { jobId } from './search.js';
 export const STATUSES = ['New', 'In review', 'Applied', 'Interview', 'In progress', 'Received offer', 'Rejected', 'Ghosted', 'Skip'];
 const OPEN = ['New', 'In review'], RENAMED = { 'To review': 'In review', Apply: 'In review', Offer: 'Received offer' }; // names used up to 0.3.3
 const renamed = (jobs) => jobs.map((j) => (RENAMED[j.status] ? { ...j, status: RENAMED[j.status] } : j));
-export const DEFAULT_SETTINGS = { titles: ['implementation', 'delivery', 'solution', 'customer success', 'technical consultant'], exclude: [], locations: ['India'], allowRemote: true, similar: true, skipCompanies: [], ghostedAfterDays: 14, british: true, rotateKeys: true };
+export const DEFAULT_SETTINGS = { titles: ['implementation', 'delivery', 'solution', 'customer success', 'technical consultant'], exclude: [], locations: ['India'], allowRemote: true, similar: true, autoSearch: true, skipCompanies: [], ghostedAfterDays: 14, british: true, rotateKeys: true };
 const isOld = (j) => j.score != null && !j.basis && (j.desc || '').length >= 300; // scored up to 0.3.4, from only part of the advert and the facts
 const slug = (s) => String(s).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
 // A damaged jobs file must stop the app, never be read as "no roles": the next save would overwrite the real data with an empty list.
@@ -58,13 +58,23 @@ export const restoreJobs = (st, ids) => withJobs(st, async () => {
   await saveRemoved(st, gone.filter((j) => !ids.includes(j.id))); await logEvent(st, { type: 'restore', restored: back.length });
   return { restored: back.length };
 });
+// Some sites (SuccessFactors) use several addresses for one advert. The number at the end is what stays the same.
+const sameJob = (j) => { const m = /^https?:\/\/([^/]+)\/.*\/(\d+)-[a-z]{2}_[A-Z]{2}\/?$/.exec(j.url || ''); return m ? m[1] + m[2] : j.id; };
 export const addNew = (st, found) => withJobs(st, async () => {
-  const jobs = await loadJobs(st), have = new Set([...jobs, ...await loadRemoved(st)].map((j) => j.id));
-  const fresh = found.filter((j) => !have.has(j.id)).map((j) => ({ ...j, status: 'New', score: null, found: new Date().toISOString().slice(0, 10) }));
+  const jobs = await loadJobs(st), gone = await loadRemoved(st), have = new Map([...gone, ...jobs].map((j) => [sameJob(j), j])), ids = new Set([...gone, ...jobs].map((j) => j.id));
+  let learnt = false; for (const j of found) { const old = have.get(sameJob(j)); if (j.src && old && !old.src) { old.src = j.src; learnt ||= gone.includes(old); } } // lets the next search skip adverts it already read
+  if (learnt) await saveRemoved(st, gone);
+  const fresh = found.filter((j) => !have.has(sameJob(j)) && !ids.has(j.id)).map((j) => ({ ...j, status: 'New', score: null, found: new Date().toISOString().slice(0, 10) }));
   await saveJobs(st, [...fresh, ...jobs]);
   await logEvent(st, { type: 'search', added: fresh.length });
   return fresh.length;
 });
+// Adverts opened in earlier searches that did not fit. Forgotten when the job titles or places change.
+export async function searchMemory(st, s) {
+  const key = JSON.stringify([s.titles, s.exclude, s.locations, s.allowRemote]); let x = {}; try { x = JSON.parse(await st.read('data/opened.json', '{}')); } catch { /* only a time saver, so start again */ }
+  const unfit = new Set(x.key === key ? x.urls : []), known = new Set([...await loadJobs(st), ...await loadRemoved(st)].map((j) => j.src || j.url));
+  return { known, unfit, at: x.at || 0, save: () => st.write('data/opened.json', JSON.stringify({ key, at: Date.now(), urls: [...unfit].slice(-30000) })) };
+}
 export const setStatus = (st, id, status, note = '') => withJobs(st, async () => {
   if (!STATUSES.includes(status)) throw new Error('Unknown status');
   const jobs = await loadJobs(st), j = jobs.find((x) => x.id === id);

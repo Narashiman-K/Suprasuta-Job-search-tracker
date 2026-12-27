@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 const WATCH = JSON.parse(readFileSync(new URL('./watchlist.json', import.meta.url), 'utf8'));
 export const CAREER_LINKS = JSON.parse(readFileSync(new URL('./career-links.json', import.meta.url), 'utf8')); // companies whose sites cannot be searched automatically
 const strip = (t) => String(t || '').replace(/<[^>]+>/g, '\n').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n{3,}/g, '\n\n').trim();
-const pull = async (as, u, init) => { for (let i = 0; i < 2; i++) { try { const r = await fetch(u, { ...init, headers: { 'user-agent': 'Mozilla/5.0', ...(init?.headers || {}) }, signal: AbortSignal.timeout(25000) }); if (r.ok) return await r[as](); } catch {} await new Promise((s) => setTimeout(s, 1500)); } return null; };
+const pull = async (as, u, init) => { for (let i = 0; i < 2; i++) { try { const r = await fetch(u, { ...init, headers: { 'user-agent': 'Mozilla/5.0', ...(init?.headers || {}) }, signal: AbortSignal.timeout(25000) }); if (r.ok) return as === 'page' ? { url: r.url, text: await r.text() } : await r[as](); } catch {} await new Promise((s) => setTimeout(s, 1500)); } return null; };
 const jget = (u, init) => pull('json', u, init), tget = (u) => pull('text', u), jpost = (u, b) => jget(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
 const must = (d) => { if (!d) throw new Error('no answer'); return d; }; // a company that does not answer is reported, never shown as "no roles"
 const BAD_LOC = /\b(us|usa|united states|canada|uk|united kingdom|europe|emea|latam|germany|france|australia|brazil|ireland|netherlands|spain|poland|japan|korea|singapore|ksa|saudi|uae|dubai|israel|china|mexico|italy|sweden|denmark|norway|finland|switzerland|austria|belgium|portugal|new zealand|argentina|colombia|chile|turkey|nigeria|kenya|south africa|philippines|vietnam|indonesia|malaysia|thailand|taiwan|hong kong|apac|asia|north america|americas|dach|nordics|benelux|anz)\b/i;
@@ -13,7 +13,7 @@ const IN_CITIES = ['Bengaluru', 'Bangalore', 'Hyderabad', 'Chennai', 'Mumbai', '
 export const jobId = (c, t, u) => crypto.createHash('sha1').update(`${c}|${t}|${u}`.toLowerCase()).digest('hex').slice(0, 12);
 export function makeFilter(s) {
   const any = (arr) => arr.length ? new RegExp(arr.map((x) => x.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).filter(Boolean).join('|'), 'i') : null;
-  const titles = any(s.titles || []), excl = any(s.exclude || []), here = any((s.locations || []).flatMap((l) => (/^\s*india\s*$/i.test(l) ? [l, ...IN_CITIES] : [l])));
+  const titles = any(s.titles || []), excl = any(s.exclude || []), places = any((s.locations || []).flatMap((l) => (/^\s*india\s*$/i.test(l) ? [l, ...IN_CITIES] : [l]))), here = places && new RegExp(`(?<![a-z])(?:${places.source})(?![a-z])`, 'i'); // whole words, so India does not match Indiana
   return {
     title: (t) => (!titles || titles.test(t)) && !(excl && excl.test(t)),
     loc: (l) => { l = l || ''; if (here && here.test(l)) return true; return !!s.allowRemote && /remote|anywhere|worldwide|global/i.test(l) && !/[a-z]/i.test(l.replace(/remote|anywhere|worldwide|global(ly)?|hybrid|home[ -]?based|fully|first|work from|\b(in the|the|world|or|and|any|location|office|only|job)\b/gi, '')); }, // "Remote" next to a named place means remote inside that place
@@ -34,12 +34,14 @@ export async function board(w, f, terms, places, settings) {
   } else if (w.kind === 'workable') {
     const d = await jget(`https://apply.workable.com/api/v1/widget/accounts/${w.slug}?details=true`);
     for (const p of must(d).jobs || []) { const loc = [p.city, p.state, p.country].filter(Boolean).join(', ') + (p.telecommuting ? ' Remote' : ''); if (f.title(p.title) && f.loc(loc)) out.push(J(w.company, p.title, loc, p.url, 'company site', '', p.description, p.published_on)); }
+  } else if (LIST[w.kind]) { // one request gives every open job
+    for (const p of must(await LIST[w.kind](w.slug, w.map))) if (p.title && f.title(p.title) && f.loc(p.loc)) out.push(J(w.company, p.title, p.loc, p.url, 'company site', '', p.desc ?? await p.more(), p.posted));
   } else if (w.kind === 'sitemap') { // the site's own published list of advert addresses, then each advert whose address fits the job titles
     const want = (settings.titles || []).map((t) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)), urls = await sitemapJobs(w.slug);
-    const fits = urls.filter((u) => { const x = words(u); return want.some((t) => t.every((k) => x.includes(k))) && !/\/(fr|de|es|it|pt|ja|jp|zh|cn|ko|kr|pl|nl)\//i.test(new URL(u).pathname) && (!w.city || f.loc(decodeURIComponent(u).replace(/[-_/]+/g, ' '))); });
-    // shortcut: opens at most 80 adverts per company in one search, Indian cities first; remember opened adverts if a company regularly has more.
+    const fits = urls.filter((u) => { const x = words(u); return want.some((t) => t.every((k) => x.includes(k))) && !/\/(fr|de|es|it|pt|ja|jp|zh|cn|ko|kr|pl|nl)\//i.test(new URL(u).pathname) && (!w.city || f.loc(decodeURIComponent(u).replace(/[-_/]+/g, ' '))) && !settings.known?.has(u) && !settings.unfit?.has(u); });
+    // Opens at most 80 adverts per company in one search, the user's places first. Adverts seen before are left out above, so the next search goes on with the rest.
     const inIndia = (u) => (f.loc(words(u)) ? 0 : 1);
-    for (const u of [...new Set(fits)].sort((a, b) => inIndia(a) - inIndia(b)).slice(0, 80)) { const p = await advert(u); if (p && f.title(p.title) && f.loc(p.loc)) out.push(J(w.company, p.title, p.loc, u, 'company site', '', p.desc, p.posted)); }
+    for (const u of [...new Set(fits)].sort((a, b) => inIndia(a) - inIndia(b)).slice(0, 80)) { const p = await advert(u); if (p && f.title(p.title) && f.loc(p.loc)) out.push({ ...J(w.company, p.title, p.loc, p.url, 'company site', '', p.desc, p.posted), src: u }); else if (p) settings.unfit?.add(u); }
   } else if (QUERY[w.kind]) { // these job systems are too big to download whole, so ask once per job title and place
     const seen = new Set(); let answered = false;
     for (const place of places) for (const term of terms) {
@@ -56,9 +58,10 @@ export async function board(w, f, terms, places, settings) {
 const day = (d) => { const t = new Date(d); return isNaN(t) ? '' : t.toISOString().slice(0, 10); };
 const q = encodeURIComponent;
 const words = (u) => { try { u = decodeURIComponent(u); } catch {} return u.toLowerCase().replace(/^https?:\/\/[^/]+/, '').replace(/[^a-z0-9]+/g, ' '); };
-async function sitemapJobs(list) { // list: one or more sitemap addresses separated by spaces
+async function sitemapJobs(list) { // list: one or more addresses separated by spaces, each a sitemap or an ordinary page that links to its adverts
   const todo = list.split(' '), seen = new Set(), urls = []; let ok = false;
   while (todo.length && seen.size < 20) { const u = todo.shift(); if (seen.has(u)) continue; seen.add(u); const t = await tget(u); if (!t) continue; ok = true;
+    if (/<html/i.test(t.slice(0, 2000))) { urls.push(...[...t.matchAll(/href="([^"#]+)"/g)].flatMap((m) => { try { return [new URL(m[1].replace(/&amp;/g, '&'), u).href]; } catch { return []; } })); continue; }
     const locs = [...t.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/gi)].map((m) => m[1].replace(/&amp;/g, '&'));
     if (/<sitemapindex/i.test(t.slice(0, 3000))) todo.push(...locs); else urls.push(...locs); }
   if (!ok) throw new Error('no answer');
@@ -75,8 +78,31 @@ export function readPosting(html) {
   }
   return null;
 }
-const advert = async (u) => readPosting(await tget(u));
-const jobPage = async (u) => { const t = (await tget(u)) || '', i = t.search(/itemprop="description"|class="jobdescription"/); return i < 0 ? '' : t.slice(t.indexOf('>', i) + 1, i + 30000).replace(/<(script|style)[\s\S]*?<\/\1>/g, ''); };
+const advert = async (u) => { const r = await pull('page', u), p = r && (readPosting(r.text) || plainPosting(r.text, r.url)); return p && { ...p, url: r.url }; };
+// SuccessFactors pages mark the title and text in the page itself, and put the city before the title in the address.
+export function plainPosting(t, u) {
+  const title = strip(String(t || '').match(/(?:itemprop|data-careersite-propertyid)="title"[^>]*>([\s\S]*?)<\//)?.[1]), slug = (x) => x.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); if (!title) return null;
+  const path = words(new URL(u).pathname.replace(/.*\/job\/([^/]+).*/, '/$1')).trim(), [city, area = ''] = path.split(slug(title)), loc = area || city !== path ? `${city} ${area}`.replace(/\bind\b/, 'India') : path;
+  const after = city || area ? '' : strip(t.slice(t.search(/(?:itemprop|data-careersite-propertyid)="title"/)).replace(/^[\s\S]*?<\//, '</').slice(0, 6000)).split('\n').map((x) => x.trim()).filter(Boolean)[0] || ''; // some sites give the place only under the title
+  return { title, loc: after.length < 60 && after ? after : loc.replace(/\d{4,}/g, '').replace(/\s+/g, ' ').trim().replace(/\b[a-z]/g, (c) => c.toUpperCase()), desc: strip(strip(jobText(t))), posted: '' };
+}
+const jobText = (t) => { const i = t.search(/(?:itemprop|data-careersite-propertyid)="description"|class="jobdescription"/); return i < 0 ? '' : t.slice(t.indexOf('>', i) + 1, i + 30000).replace(/<(script|style)[\s\S]*?<\/\1>/g, ''); };
+const jobPage = async (u) => jobText((await tget(u)) || '');
+const at = (...x) => x.filter((v) => v && typeof v === 'string').join(', ');
+const pick = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
+const LIST = {
+  rss: async (slug) => (await tget(slug))?.split('<item>').slice(1).map((x) => { const v = (t) => strip(strip(x.match(new RegExp(`<${t}>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${t}>`))?.[1])); return { title: v('title').replace(/\s*\([^()]*\)$/, ''), loc: v('g:location').replace(/\bIN\b(?=,|$)/, 'India'), url: v('link'), desc: v('description') }; }),
+  feed: async (slug, m) => { const d = await jget(slug); return d && (m.list ? pick(d, m.list) : d)?.map((p) => ({ title: pick(p, m.title), loc: m.loc.split(',').map((k) => [].concat(pick(p, k) ?? k).join(', ')).join(', '), url: m.url.replace(/\{(.+?)\}/g, (_, k) => pick(p, k)), desc: strip(pick(p, m.desc)) })); }, // a company's own public job list, its field names are in watchlist.json
+  keka: async (slug) => (await jget(`https://${slug}.keka.com/careers/api/jobs/default/active`))?.map((p) => ({ title: p.title, loc: (p.jobLocations || []).map((l) => at(l.city || l.name, l.countryName)).join('; '), url: `https://${slug}.keka.com/careers/jobdetails/${p.id}`, desc: strip(p.description), posted: day(p.publishedOn) })),
+  zoho: async (slug) => { // slug: host/page. Reads the public /jobs pages, robots.txt disallows the list address behind them
+    const [host, page] = slug.split('/'), base = `https://${host}/jobs/${page}`, t = await tget(base), raw = [...(t || '').matchAll(/<input type="hidden" value="(\[\{[^"]*?Posting_Title[^"]*)"/g)].map((m) => m[1])[0]; if (!t) return null;
+    const text = (u) => String(u || '').replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\\\/g, '\\').replace(/\\-/g, '-');
+    return JSON.parse((raw || '[]').replace(/&#34;|&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')).map((p) => ({ title: p.Posting_Title || p.Job_Opening_Name, loc: at(p.City, p.State, p.Country || p.Country1) + (p.Remote_Job ? ' Remote' : ''), url: `${base}/${p.id}`, posted: day(p.Date_Opened),
+      more: async () => { const x = text((await tget(`${base}/${p.id}`))?.match(/Job_Description\\x22:\\x22([\s\S]*?[^\\])\\x22[,}]/)?.[1]); let d = x; try { d = JSON.parse(`"${x}"`); } catch {} return strip(strip(d)); } }));
+  },
+  bamboohr: async (slug) => (await jget(`https://${slug}.bamboohr.com/careers/list`))?.result?.map((p) => ({ title: p.jobOpeningName, loc: at(p.atsLocation?.city || p.location?.city, p.atsLocation?.state || p.atsLocation?.province || p.location?.state, p.atsLocation?.country) + (p.isRemote ? ' Remote' : ''), url: `https://${slug}.bamboohr.com/careers/${p.id}`, more: async () => strip((await jget(`https://${slug}.bamboohr.com/careers/${p.id}/detail`))?.result?.jobOpening?.description) })),
+  recruitee: async (slug) => (await jget(`https://${slug}.recruitee.com/api/offers/`))?.offers?.map((p) => ({ title: p.title, loc: at(p.city, p.country) + (p.remote ? ' Remote' : ''), url: p.careers_url, desc: strip(`${p.description || ''}\n${p.requirements || ''}`), posted: day(p.published_at?.slice(0, 10)) })),
+};
 // Each takes (slug, job title word, place) and gives back the matching adverts, or null when the site did not answer.
 // shortcut: reads at most the first 50 to 100 adverts per title word, add paging if a company regularly has more matches.
 const QUERY = {
@@ -94,17 +120,16 @@ const QUERY = {
   },
   successfactors: async (slug, term, place) => { // slug: host or host/path, the older site design with a plain results table
     const t = await tget(`https://${slug}/search/?q=${q(term)}&locationsearch=${q(place)}&sortColumn=referencedate&sortDirection=desc`), cell = (r, re) => strip(r.match(re)?.[1]).replace(/\s+/g, ' ');
-    return t && [...t.matchAll(/<tr class="data-row">[\s\S]*?<\/tr>/g)].map(([r]) => { const url = new URL(r.match(/href="([^"]+)"/)?.[1] || '/', `https://${slug}`).href; return { title: cell(r, /jobTitle-link"[^>]*>([^<]*)/), loc: cell(r, /class="jobLocation">([^<]*)/), url, desc: () => jobPage(url) }; });
-  },
-  successfactorsNew: async (slug, term, place) => { // slug: host/locale
-    const [host, locale] = slug.split('/'), out = [];
-    for (let pageNumber = 0; pageNumber < 5; pageNumber++) { const d = await jpost(`https://${host}/services/recruiting/v1/jobs`, { locale, pageNumber, sortBy: '', keywords: term, location: place, facetFilters: {}, brand: '', skills: [], categoryId: 0, alertId: '', rcmCandidateId: '' }); if (!d) return pageNumber ? out : null; const list = (d.jobSearchResult || []).map((x) => x.response); out.push(...list); if (list.length < 10) break; }
-    return out.map((p) => { const url = new URL(`https://${host}/job/${strip(p.unifiedUrlTitle || p.urlTitle || 'job')}/${p.id}-${locale}/`).href; return { title: p.unifiedStandardTitle, loc: strip((p.jobLocationShort || []).join('; ')), url, posted: day(p.unifiedStandardStart), desc: () => jobPage(url) }; });
+    return t && [...t.matchAll(/<tr class="data-row">[\s\S]*?<\/tr>/g)].map(([r]) => { const url = new URL(r.match(/href="([^"]+)"/)?.[1].replace(/&amp;/g, '&') || '/', `https://${slug}`).href; return { title: cell(r, /jobTitle-link"[^>]*>([^<]*)/), loc: cell(r, /class="jobLocation">([^<]*)/), url, desc: () => jobPage(url) }; });
   },
   phenom: async (slug, term, place) => { // slug: host/country/language as in the site's own addresses
     const [host, country, lang] = slug.split('/'), out = [];
     for (let from = 0; from < 100; from += 50) { const d = (await jpost(`https://${host}/widgets`, { lang: `${lang}_${country}`, deviceType: 'desktop', country, pageName: 'search-results', ddoKey: 'refineSearch', sortBy: '', subsearch: '', from, jobs: true, counts: true, all_fields: ['country'], size: 50, clearAll: false, jdsource: 'facets', isSliderEnable: false, siteType: 'external', keywords: term, global: true, selected_fields: /^india$/i.test(place.trim()) ? { country: ['India'] } : {} }))?.refineSearch; if (!d?.data) return from ? out : null; const list = d.data.jobs || []; out.push(...list); if (list.length < 50) break; }
     return out.map((p) => { const url = `https://${host}/${country}/${lang}/job/${p.jobSeqNo}/${q(p.title.replace(/[^\p{L}\p{N}]+/gu, '-'))}`; return { title: p.title, check: true, loc: [...new Set([p.cityStateCountry || p.location, ...(p.multi_location || []).map((x) => x?.location || x)])].filter((x) => typeof x === 'string').join('; '), url, posted: day(p.postedDate), desc: async () => (await advert(url))?.desc || p.descriptionTeaser }; });
+  },
+  google: async (slug, term, place) => { // robots.txt allows the first results page only, so ask once per title word and never for page 2
+    const base = 'https://www.google.com/about/careers/applications/jobs/results/', t = await tget(`${base}?location=${q(place)}&q=${q(term)}`), raw = t?.match(/AF_initDataCallback\(\{key: 'ds:1', hash: '\d+', data:([\s\S]*?), sideChannel/)?.[1]; if (!raw) return null;
+    return (JSON.parse(raw)[0] || []).map((p) => ({ title: p[1], check: true, loc: (p[9] || []).map((l) => l[0]).join('; '), url: `${base}${p[0]}`, desc: async () => strip([p[10]?.[1], p[3]?.[1], p[4]?.[1]].filter(Boolean).join('\n')) }));
   },
   amazon: async (slug, term, place) => (await jget(`https://www.amazon.jobs/en/search.json?base_query=${q(term)}&loc_query=${q(place)}&result_limit=100&offset=0`))?.jobs?.map((p) => ({ title: p.title, loc: p.normalized_location, url: `https://www.amazon.jobs${p.job_path}`, posted: day(p.posted_date), check: true, desc: async () => [p.description, p.basic_qualifications, p.preferred_qualifications].join('\n') })),
   ibm: async (slug, term, place) => (await jpost('https://www-api.ibm.com/search/api/v2', { appId: 'careers', scopes: ['careers2'], query: { bool: { must: [{ simple_query_string: { query: term, fields: ['title'] } }] } }, post_filter: { term: { field_keyword_05: place } }, size: 50, _source: ['title', 'url', 'description', 'field_keyword_19'] }))?.hits?.hits?.map(({ _source: p }) => ({ title: p.title, loc: `${p.field_keyword_19}, ${place}`, url: p.url, desc: async () => `${p.description}\n(IBM gives only this summary. Open the advert for the full text.)` })),

@@ -11,7 +11,7 @@ import { startAuth, finishAuth, oauthConfig } from './oauth.js';
 import { encrypt, decrypt } from './crypto.js';
 import { PROVIDERS, setupKey, ollamaStatus, ollamaPull, configureAi } from './ai.js';
 import { runSearch, CAREER_LINKS } from './search.js';
-import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, removeJobs, undoRemove, restoreJobs, loadRemoved, setStatus, markGhosted, migrateStatuses, scoreJobs, readAdvert, addOwn, generatePack } from './core.js';
+import { STATUSES, DEFAULT_SETTINGS, withJobs, loadJobs, saveJobs, logEvent, addNew, searchMemory, removeJobs, undoRemove, restoreJobs, loadRemoved, setStatus, markGhosted, migrateStatuses, scoreJobs, readAdvert, addOwn, generatePack } from './core.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.SUPRASUTA_PORT || 4783);
@@ -40,6 +40,7 @@ async function openProfile(c, id, pass) {
   configureAi({ rotate: S.settings.rotateKeys !== false });
   if (!enc) await keysSave();
   await migrateStatuses(st).catch((e) => console.error(e.message)); // a damaged roles file is reported when the roles load
+  setTimeout(daily, 20e3).unref();
 }
 const mask = (k) => (k ? '••••' + k.slice(-4) : '(none)');
 const need = () => { if (!S.st) throw Object.assign(new Error('Open your profile first.'), { code: 401 }); };
@@ -48,6 +49,10 @@ async function bg(kind, fn) {
   S.progress = { running: true, kind, done: 0, total: 0, note: 'Starting', result: '' };
   (async () => { try { S.progress.result = await fn((p) => Object.assign(S.progress, p)); } catch (e) { S.progress.result = 'Failed: ' + e.message; } S.progress.running = false; })();
 }
+const search = () => bg('search', async (p) => { const mem = await searchMemory(S.st, S.settings), { jobs: f, failed } = await runSearch({ ...S.settings, known: mem.known, unfit: mem.unfit }, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await mem.save(); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.${failed.length ? ` No answer from: ${failed.join(', ')}.` : ''}`; });
+// Once a day while the app is open, after the first search the user starts. A search only adds roles that are not in the list yet.
+const daily = async () => { try { if (S.st && S.settings.autoSearch && !S.progress.running) { const { at } = await searchMemory(S.st, S.settings); if (at && Date.now() - at > 20 * 36e5) await search(); } } catch (e) { console.error(e.message); } };
+setInterval(daily, 10 * 60e3).unref();
 const body = (req) => new Promise((res, rej) => { let d = ''; req.on('data', (c) => { d += c; if (d.length > 2e6) req.destroy(); }); req.on('end', () => { try { res(d ? JSON.parse(d) : {}); } catch { rej(new Error('Bad request body')); } }); });
 
 const routes = {
@@ -138,7 +143,7 @@ const routes = {
   'POST /api/undo-remove': async () => { need(); return undoRemove(S.st); },
   'GET /api/removed': async () => { need(); return { jobs: (await loadRemoved(S.st)).map(({ id, company, title, location, score, url }) => ({ id, company, title, location, score, url })) }; },
   'POST /api/restore': async (c, b) => { need(); if (!Array.isArray(b.ids)) throw new Error('No roles given'); return restoreJobs(S.st, b.ids); },
-  'POST /api/search': async () => { need(); await bg('search', async (p) => { const { jobs: f, failed } = await runSearch(S.settings, (x) => p({ ...x, note: x.note })); const n = await addNew(S.st, f); await markGhosted(S.st, S.settings.ghostedAfterDays); return `Search finished: ${f.length} matching roles, ${n} new.${failed.length ? ` No answer from: ${failed.join(', ')}.` : ''}`; }); return { started: true }; },
+  'POST /api/search': async () => { need(); await search(); return { started: true }; },
   'POST /api/score': async (c, b) => {
     need();
     if (b.ids) { const r = await scoreJobs(S.st, S.keys, S.settings, b.ids); if (!r.scored) throw new Error(r.error || 'Role not found'); return r; } // one role, also while a longer task runs
