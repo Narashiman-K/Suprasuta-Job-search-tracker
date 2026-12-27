@@ -78,17 +78,22 @@ export async function generatePack(st, keys, settings, id) {
   // The role comes first: smaller models get a shortened text, and the end is what goes.
   const ctx = `ROLE: ${j.title} at ${j.company} (${j.location})\n${desc.slice(0, 8000)}\n\nBASE CV:\n${base.slice(0, 12000)}\n\nCANDIDATE FACTS:\n${facts.slice(0, 24000)}`;
   const GUARD = ` The role is exactly "${j.title}" at ${j.company}. Keep the candidate's own job titles, employers and dates exactly as supplied, and never present the advertised title as one they hold. Use only the facts supplied: never invent or change years of experience, numbers, employers, tools or claims. The facts may hold private notes: follow any writing rules and corrections in them (a later correction wins), but never put reasons for leaving, health, family, salary or notes to self in the output.`;
-  let words = [];
+  let words = [], proven = [];
   if (desc) try {
-    const { text } = await complete(keys, [{ role: 'system', content: 'You read a job advert the way an applicant tracking system does. Reply with JSON only: {"keywords": [up to 20 skills, tools, methods, qualifications and domain terms, each 1 to 4 words, copied exactly as written in the advert, most important first]}. Leave out company names, benefits and soft phrases.' }, { role: 'user', content: `${j.title}\n${desc.slice(0, 8000)}` }], { json: true, maxTokens: 800 });
-    words = [...new Set((extractJson(text).keywords || []).map((w) => String(w).trim()))].filter((w) => w && has(`${j.title} ${desc}`, w)).slice(0, 20);
+    const { text } = await complete(keys, [{ role: 'system', content: 'You read a job advert the way an applicant tracking system does, then check each keyword against the candidate. Reply with JSON only: {"keywords": [{"word": a skill, tool, method, qualification or domain term of 1 to 4 words copied exactly as written in the advert, "proof": the words from BASE CV or CANDIDATE FACTS that show the candidate has done exactly this, copied exactly, 4 to 20 words, or "" when there are none}]}. Give up to 20, most important first. A related but different skill is not proof. Leave out company names, benefits and soft phrases.' }, { role: 'user', content: ctx }], { json: true, maxTokens: 2500, timeout: 180000 });
+    const plain = (x) => String(x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), own = plain(`${base} ${facts}`);
+    const found = (extractJson(text).keywords || []).map((k) => ({ w: String(k.word || '').trim(), proof: plain(k.proof) })).filter((k) => k.w && has(`${j.title} ${desc}`, k.w));
+    words = [...new Set(found.map((k) => k.w))].slice(0, 20);
+    proven = words.filter((w) => has(base, w) || found.some((k) => k.w === w && k.proof.split(' ').length > 3 && own.includes(k.proof))); // the quote must really be in the candidate's files
   } catch { /* the CV is still written, only without the keyword check */ }
-  const ATS = words.length ? ` The advert's keywords are: ${words.join('; ')}. Use a keyword word for word wherever the supplied facts show that experience, inside a real sentence or the skills list. Leave out every keyword the facts do not support.` : '';
+  const unproven = words.filter((w) => !proven.includes(w));
+  const NOT = unproven.length ? ` The candidate's files do not show these advert terms, so do not use or hint at them: ${unproven.join('; ')}.` : '';
+  const ATS = (proven.length ? ` These advert keywords match the candidate's files: ${proven.join('; ')}. Use each one word for word once or twice, only next to the work it truly describes. Never attach a keyword to a job or project where the files do not show it.` : '') + NOT;
   const write = (system, ask, maxTokens) => complete(keys, [{ role: 'system', content: `${system} ${WRITING_RULES}` }, { role: 'user', content: `${ctx}\n\n${ask}` }], { maxTokens, timeout: 180000, whole: true });
   const [cv, cl, ms] = await Promise.all([
     write(`You tailor a CV to one role.${GUARD}${ATS} Keep it to two pages of Markdown: "# " for the candidate's name, then a contact line, "## " for the standard headings Summary, Experience, Skills, Certifications and Education, "### " for each job and "- " for its points. One column, no tables, no images, no code fences. Put the most relevant real experience first and drop what does not help.`, 'Write the complete tailored CV now.', 4000),
-    write(`You write a one-page cover letter in the candidate's voice for one role.${GUARD}${ATS} Three short paragraphs: why this role, the two or three most relevant proofs from the facts, a plain close. No flattery of the company.`, 'Write the cover letter now.', 1500),
-    write(`You write to the recruiter or hiring manager for one role, in the candidate's voice, to be sent on LinkedIn.${GUARD} Write two texts with a line holding only --- between them, and nothing else. First, a connection note of at most 180 characters that names the role. Second, a message of 70 to 110 words: the role, the two most relevant proofs from the facts, and one simple question or request. Start both with "Hi [Name],". No flattery, no headings.`, 'Write the two texts now.', 800),
+    write(`You write a one-page cover letter in the candidate's voice for one role.${GUARD}${NOT} Say what was done in plain words, without packing in terms from the advert. Three short paragraphs: why this role, the two or three most relevant proofs from the facts, a plain close. No flattery of the company.`, 'Write the cover letter now.', 1500),
+    write(`You write to the recruiter or hiring manager for one role, in the candidate's voice, to be sent on LinkedIn.${GUARD}${NOT} Write two texts with a line holding only --- between them, and nothing else. First, a connection note of at most 180 characters that names the role and the company. Second, a message of 70 to 110 words: the role, the two most relevant proofs from the facts, and one simple question or request. Start both with "Hi [Name],". No flattery, no headings.`, 'Write the two texts now.', 800),
   ]);
   const clean = (x) => humanize(x.text.replace(/^\s*```\w*\s*\n|\n```\s*$/g, ''), { british: settings.british });
   const a = clean(cv), b = clean(cl), parts = clean(ms).text.split(/\n\s*-{3,}\s*\n/).map((x) => x.trim());
@@ -99,6 +104,7 @@ export async function generatePack(st, keys, settings, id) {
   await st.write(`${dir}/message.md`, `${note ? `CONNECTION NOTE (${note.length} characters)\n\n${note}\n\n\n` : ''}MESSAGE\n\n${msg}\n`);
   await st.write(`${dir}/role.md`, `# ${j.title}, ${j.company}\n\nApply here: ${j.url}\nLocation: ${j.location}\nPay: ${j.pay}\n\n${words.length ? `Advert keywords in your CV (${used.length} of ${words.length}): ${used.join(', ') || 'none'}\nNot in your CV: ${missing.join(', ') || 'none'}\n\n` : ''}${desc}\n`);
   odd.push(...await writeDocs(st, dir, a.text, b.text));
+  for (const w of unproven) if (has(`${a.text} ${b.text} ${note} ${msg}`, w)) odd.push(`"${w}" was used but your facts do not show it, remove it or add the proof to your facts`);
   if (note.length > 200) odd.push(`the connection note is ${note.length} characters, shorten it to 200 for a free LinkedIn account`);
   await withJobs(st, async () => { // writing takes a minute: read the roles again so a status changed meanwhile is kept
     const now = await loadJobs(st), t = now.find((x) => x.id === id); if (!t) return;

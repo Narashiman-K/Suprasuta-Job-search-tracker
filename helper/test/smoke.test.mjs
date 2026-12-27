@@ -35,21 +35,23 @@ test('profiles: create, open, remove', async () => {
   assert.equal((await call('GET', '/api/state')).json.profiles.length, 1);
 });
 test('CV pack: Word files, recruiter message, keyword check, and a cut-off reply is refused', async () => {
-  let cut = false; const seen = [];
+  let cut = false; const seen = [], sys = [];
   const ai = http.createServer((q, r) => { let d = ''; q.on('data', (c) => { d += c; }).on('end', () => {
     if (q.method === 'GET') return r.end(JSON.stringify({ data: [{ id: 'gpt-oss-120b' }] }));
-    const m = JSON.parse(d).messages, sys = m[0].content; seen.push(m.at(-1).content);
-    const text = /applicant tracking system does/.test(sys) ? '{"keywords":["Azure","Go","Kafka","Not in advert"]}'
-      : /tailor a CV/.test(sys) ? '```markdown\n# Ann Lee\n\n## Experience\n### Lead, Acme & Co\nJan 2020 – Present\n- Built **Azure** hosting with Google teams\n```'
-      : /LinkedIn/.test(sys) ? 'Hi [Name], short note.\n---\nHi [Name], the longer message.' : 'I built things — on time.';
-    r.end(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: cut && /tailor a CV/.test(sys) ? 'length' : 'stop' }] })); }); });
+    const m = JSON.parse(d).messages, sys_ = m[0].content; sys.push(sys_); seen.push(m.at(-1).content);
+    const text = /applicant tracking system does/.test(sys_) ? '{"keywords":[{"word":"Azure","proof":"ran the azure hosting for two years"},{"word":"Go","proof":""},{"word":"Kafka","proof":"built many Kafka event pipelines"},{"word":"Not in advert","proof":""}]}'
+      : /tailor a CV/.test(sys_) ? '```markdown\n# Ann Lee\n\n## Experience\n### Lead, Acme & Co\nJan 2020 – Present\n- Built **Azure** hosting with Google teams\n```'
+      : /LinkedIn/.test(sys_) ? 'Hi [Name], short note.\n---\nHi [Name], the longer message.' : 'I built things — on time.';
+    r.end(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: cut && /tailor a CV/.test(sys_) ? 'length' : 'stop' }] })); }); });
   await new Promise((ok) => ai.listen(0, '127.0.0.1', ok));
   try {
     const k = await call('POST', '/api/keys', { provider: 'custom', key: 'k', url: `http://127.0.0.1:${ai.address().port}/chat/completions` }); assert.equal(k.status, 200, k.json.error);
     const f = path.join(A, 'data/jobs.json'), jobs = JSON.parse(await fs.readFile(f, 'utf8')); jobs.find((j) => j.id === 'id2').desc = 'We need Azure, Go and Kafka. ' + 'x'.repeat(7000) + ' ADVERT END'; await fs.writeFile(f, JSON.stringify(jobs));
+    await call('PUT', '/api/text?name=facts', { text: 'Ran the **Azure** hosting for two years.' });
     const r = await call('POST', '/api/generate', { id: 'id2' }); assert.equal(r.status, 200, r.json.error);
     assert.deepEqual(r.json.keywords, { used: ['Azure'], missing: ['Go', 'Kafka'] }); assert.deepEqual(r.json.warnings, []);
     assert.ok(seen.at(-1).includes('ADVERT END'), 'the whole advert reaches the AI');
+    assert.ok(sys.some((x) => /tailor a CV/.test(x) && /do not use or hint at them: Go; Kafka\./.test(x)), 'a made-up proof does not count');
     const dir = path.join(A, r.json.dir), docx = await fs.readFile(path.join(dir, 'Ann Lee CV.docx'));
     assert.equal(docx.readUInt32LE(0), 0x04034b50); assert.match(docx.toString(), /Lead, Acme &amp; Co/); assert.match(docx.toString(), /Jan 2020 - Present/); assert.doesNotMatch(docx.toString(), /```|\*\*/);
     await fs.access(path.join(dir, 'Ann Lee Cover Letter.docx'));
