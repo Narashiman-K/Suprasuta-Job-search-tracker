@@ -1,5 +1,6 @@
 // Google Drive (app folder created by this app, drive.file scope) and OneDrive (app folder, Files.ReadWrite.AppFolder).
 import { ENDPOINTS, TokenSource } from './oauth.js';
+import { typeOf, bodyOf } from './cloud.js';
 const FOLDER = 'Suprasuta Job Search';
 const enc = (s) => encodeURIComponent(s);
 const split = (rel) => { const i = rel.lastIndexOf('/'); return i < 0 ? ['', rel] : [rel.slice(0, i), rel.slice(i + 1)]; };
@@ -26,16 +27,16 @@ export class GoogleDriveStorage {
     }
     return parent;
   }
-  async read(rel, def = null) {
+  async read(rel, def = null, raw = false) {
     const [d, n] = split(rel), fo = await this.folder(d, false); if (!fo) return def;
     const id = await this.find(n, fo, false); if (!id) return def;
-    return await (await check(await this.f(`${this.api}/files/${id}?alt=media`), 'Reading')).text();
+    return await bodyOf(await check(await this.f(`${this.api}/files/${id}?alt=media`), 'Reading'), raw);
   }
   async write(rel, data) {
     const [d, n] = split(rel), fo = await this.folder(d, true), id = await this.find(n, fo, false);
-    if (id) { await check(await this.f(`${this.up}/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: data }), 'Writing'); return; }
+    if (id) { await check(await this.f(`${this.up}/files/${id}?uploadType=media`, { method: 'PATCH', headers: { 'content-type': typeOf(rel) }, body: data }), 'Writing'); return; }
     const b = 'sjt' + Math.random().toString(36).slice(2);
-    const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: n, parents: [fo] })}\r\n--${b}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${data}\r\n--${b}--`;
+    const body = Buffer.concat([Buffer.from(`--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: n, parents: [fo] })}\r\n--${b}\r\nContent-Type: ${typeOf(rel)}\r\n\r\n`), Buffer.from(data), Buffer.from(`\r\n--${b}--`)]);
     await check(await this.f(`${this.up}/files?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'content-type': `multipart/related; boundary=${b}` }, body }), 'Writing');
   }
   async append(rel, line) { await this.write(rel, (await this.read(rel, '')) + line); }
@@ -51,9 +52,9 @@ export class OneDriveStorage {
   constructor({ refreshToken }, onRotate) { this.ts = new TokenSource('microsoft', refreshToken, onRotate); this.api = ENDPOINTS.microsoft.api; }
   url(rel, tail = '') { const p = rel.split('/').filter(Boolean).map(enc).join('/'); return `${this.api}/me/drive/special/approot${p ? ':/' + p + ':' : ''}${tail}`; }
   async f(url, init = {}) { const t = await this.ts.get(); return fetch(url, { ...init, headers: { authorization: 'Bearer ' + t, ...(init.headers || {}) }, signal: AbortSignal.timeout(30000) }); }
-  async read(rel, def = null) { const r = await this.f(this.url(rel, '/content')); if (r.status === 404) return def; return await (await check(r, 'Reading')).text(); }
+  async read(rel, def = null, raw = false) { const r = await this.f(this.url(rel, '/content')); if (r.status === 404) return def; return await bodyOf(await check(r, 'Reading'), raw); }
   async write(rel, data) {
-    const put = () => this.f(this.url(rel, '/content'), { method: 'PUT', headers: { 'content-type': 'text/plain; charset=utf-8' }, body: data });
+    const put = () => this.f(this.url(rel, '/content'), { method: 'PUT', headers: { 'content-type': typeOf(rel) }, body: data });
     let r = await put();
     if (r.status === 404) { // the app folder does not exist until it is first asked for; asking creates it
       await check(await this.f(`${this.api}/me/drive/special/approot`), 'Creating the app folder');

@@ -10,14 +10,12 @@ export const PROVIDERS = {
   ollama:     { label: 'Ollama (this computer)', kind: 'oai', url: 'http://localhost:11434/v1/chat/completions', model: 'llama3.2', noKey: true },
   custom:     { label: 'Other (OpenAI-compatible URL)', kind: 'oai', url: '', model: '', needsUrl: true },
 };
-const LIMITS = { strong: 1, medium: 0.7, small: 0.45 }; // share of the normal context each model class gets
-function fit(messages, tier) {
-  const r = LIMITS[tier] ?? 0.7; if (r === 1) return messages;
-  return messages.map((m) => (m.role === 'user' && m.content.length > 3000 ? { ...m, content: m.content.slice(0, Math.floor(m.content.length * r)) } : m));
-}
-async function callOne(k, messages, { json = false, maxTokens = 2500, timeout = 90000 } = {}) {
+const LIMITS = { strong: Infinity, medium: 25000, small: 14000 }; // characters of text each model class gets. shortcut: small local models with a 4k window may still drop the start, raise their context if so
+const fit = (messages, tier) => messages.map((m) => (m.role === 'user' ? { ...m, content: m.content.slice(0, LIMITS[tier] ?? 25000) } : m));
+async function callOne(k, messages, { json = false, maxTokens = 2500, timeout = 90000, whole = false } = {}) {
   const p = PROVIDERS[k.provider];
-  messages = fit(messages, k.tier);
+  if (k.provider === 'gemini') maxTokens += 8000; // Gemini counts its hidden thinking as output, so a tight limit cuts the answer off
+  else messages = fit(messages, k.tier); // Gemini has room for the full text
   if (!p) throw new Error('Unknown provider ' + k.provider);
   const model = k.model || p.model;
   let url = k.url || p.url;
@@ -29,6 +27,7 @@ async function callOne(k, messages, { json = false, maxTokens = 2500, timeout = 
       body: JSON.stringify({ model, max_tokens: maxTokens, system: sys, messages: messages.filter((m) => m.role !== 'system') }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`${r.status} ${j.error?.message || ''}`.trim());
+    if (whole && j.stop_reason === 'max_tokens') throw new Error('the reply was cut off');
     return j.content?.map((c) => c.text).join('') || '';
   }
   const headers = { 'content-type': 'application/json' };
@@ -38,6 +37,7 @@ async function callOne(k, messages, { json = false, maxTokens = 2500, timeout = 
   const r = await fetch(url, { method: 'POST', signal: ctl, headers, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(`${r.status} ${(j.error?.message || j[0]?.error?.message || '').toString().slice(0, 200)}`.trim());
+  if (whole && j.choices?.[0]?.finish_reason === 'length') throw new Error('the reply was cut off');
   return j.choices?.[0]?.message?.content || '';
 }
 // keys: [{provider, key, model?, account?, url?}] in priority order. Returns {text, used}.

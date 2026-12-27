@@ -10,6 +10,12 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 ipcMain.handle('open-external', (_e, url) => { if (/^https:\/\//.test(String(url))) shell.openExternal(url); });
 const isLocal = (u) => new RegExp(`^http://(localhost|127\\.0\\.0\\.1):${PORT}(/|$)`).test(u);
+// The helper runs in this process and calls this to save a CV or letter as PDF.
+globalThis.suprasutaPdf = async (html) => {
+  const w = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+  try { await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)); return await w.webContents.printToPDF({ pageSize: 'A4', margins: { top: 0.67, bottom: 0.67, left: 0.71, right: 0.71 } }); }
+  finally { w.destroy(); }
+};
 async function start() {
   if (await ping()) { dialog.showErrorBox('Suprasuta Job Search', 'Another copy of the Suprasuta helper is already running on this computer. Close it (or restart the computer) and open this app again.'); app.quit(); return; }
   try { await import(pathToFileURL(path.join(core, 'helper', 'src', 'server.js')).href); }

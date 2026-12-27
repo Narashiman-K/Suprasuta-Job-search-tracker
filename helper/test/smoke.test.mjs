@@ -1,6 +1,6 @@
 // End-to-end check of the helper's own API against a throw-away folder. Run: npm test
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process'; import fs from 'node:fs/promises'; import os from 'node:os'; import path from 'node:path';
+import { spawn } from 'node:child_process'; import fs from 'node:fs/promises'; import os from 'node:os'; import path from 'node:path'; import http from 'node:http';
 const PORT = 4890 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`;
 const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sjt-')), HOME = path.join(tmp, 'home'), A = path.join(tmp, 'a'), B = path.join(tmp, 'b');
 let proc, token;
@@ -33,6 +33,33 @@ test('profiles: create, open, remove', async () => {
   assert.equal((await call('DELETE', '/api/profile?id=' + b)).status, 200);
   assert.equal((await call('DELETE', '/api/profile?id=nope')).status, 400);
   assert.equal((await call('GET', '/api/state')).json.profiles.length, 1);
+});
+test('CV pack: Word files, recruiter message, keyword check, and a cut-off reply is refused', async () => {
+  let cut = false; const seen = [];
+  const ai = http.createServer((q, r) => { let d = ''; q.on('data', (c) => { d += c; }).on('end', () => {
+    if (q.method === 'GET') return r.end(JSON.stringify({ data: [{ id: 'gpt-oss-120b' }] }));
+    const m = JSON.parse(d).messages, sys = m[0].content; seen.push(m.at(-1).content);
+    const text = /applicant tracking system does/.test(sys) ? '{"keywords":["Azure","Go","Kafka","Not in advert"]}'
+      : /tailor a CV/.test(sys) ? '```markdown\n# Ann Lee\n\n## Experience\n### Lead, Acme & Co\nJan 2020 – Present\n- Built **Azure** hosting with Google teams\n```'
+      : /LinkedIn/.test(sys) ? 'Hi [Name], short note.\n---\nHi [Name], the longer message.' : 'I built things — on time.';
+    r.end(JSON.stringify({ choices: [{ message: { content: text }, finish_reason: cut && /tailor a CV/.test(sys) ? 'length' : 'stop' }] })); }); });
+  await new Promise((ok) => ai.listen(0, '127.0.0.1', ok));
+  try {
+    const k = await call('POST', '/api/keys', { provider: 'custom', key: 'k', url: `http://127.0.0.1:${ai.address().port}/chat/completions` }); assert.equal(k.status, 200, k.json.error);
+    const f = path.join(A, 'data/jobs.json'), jobs = JSON.parse(await fs.readFile(f, 'utf8')); jobs.find((j) => j.id === 'id2').desc = 'We need Azure, Go and Kafka. ' + 'x'.repeat(7000) + ' ADVERT END'; await fs.writeFile(f, JSON.stringify(jobs));
+    const r = await call('POST', '/api/generate', { id: 'id2' }); assert.equal(r.status, 200, r.json.error);
+    assert.deepEqual(r.json.keywords, { used: ['Azure'], missing: ['Go', 'Kafka'] }); assert.deepEqual(r.json.warnings, []);
+    assert.ok(seen.at(-1).includes('ADVERT END'), 'the whole advert reaches the AI');
+    const dir = path.join(A, r.json.dir), docx = await fs.readFile(path.join(dir, 'Ann Lee CV.docx'));
+    assert.equal(docx.readUInt32LE(0), 0x04034b50); assert.match(docx.toString(), /Lead, Acme &amp; Co/); assert.match(docx.toString(), /Jan 2020 - Present/); assert.doesNotMatch(docx.toString(), /```|\*\*/);
+    await fs.access(path.join(dir, 'Ann Lee Cover Letter.docx'));
+    assert.match(await fs.readFile(path.join(dir, 'message.md'), 'utf8'), /^CONNECTION NOTE \(22 characters\)\n\nHi \[Name\], short note\.\n\n\nMESSAGE\n\nHi \[Name\], the longer message\.\n$/);
+    assert.equal((await call('GET', '/api/jobs')).json.jobs.find((j) => j.id === 'id2').status, 'Applied');
+    cut = true; const c = await call('POST', '/api/generate', { id: 'id2' }); assert.equal(c.status, 400); assert.match(c.json.error, /cut off/);
+    const b = (await call('POST', '/api/profile', { name: 'C', type: 'local', folder: B + '2' })).json.id, a = (await call('GET', '/api/state')).json.open.id;
+    await call('POST', '/api/merge', { from: a, to: b });
+    assert.deepEqual(await fs.readFile(path.join(B + '2', r.json.dir, 'Ann Lee CV.docx')), docx); // copied byte for byte
+  } finally { ai.close(); }
 });
 test('a damaged roles file is reported, never overwritten', async () => {
   await fs.writeFile(path.join(A, 'data/jobs.json'), '{ broken');

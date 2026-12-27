@@ -1,5 +1,6 @@
 import { complete, extractJson } from './ai.js';
 import { humanize, WRITING_RULES } from './humanize.js';
+import { toDocx, toHtml } from './docs.js';
 export const STATUSES = ['New', 'To review', 'Apply', 'Applied', 'Interview', 'Offer', 'Rejected', 'Ghosted', 'Skip'];
 export const DEFAULT_SETTINGS = { titles: ['implementation', 'delivery', 'solution', 'customer success', 'technical consultant'], exclude: [], locations: ['India'], allowRemote: true, skipCompanies: [], ghostedAfterDays: 14, british: true, rotateKeys: true };
 const slug = (s) => String(s).replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -55,7 +56,7 @@ export async function scoreJobs(st, keys, settings, ids, onProgress = () => {}) 
       try {
         const { text } = await complete(keys, [
           { role: 'system', content: 'You score job fit honestly for one candidate. Reply with JSON only: {"score": number 1 to 5 in steps of 0.1, "verdict": one plain sentence, "fit": [up to 3 short strings], "gaps": [up to 3 short strings]}. Judge only from the candidate facts. Do not be generous.' },
-          { role: 'user', content: `CANDIDATE FACTS:\n${facts.slice(0, 6000)}\n\nROLE: ${j.title} at ${j.company} (${j.location})\n${j.desc.slice(0, 3500)}` }], { json: true, maxTokens: 500 });
+          { role: 'user', content: `ROLE: ${j.title} at ${j.company} (${j.location})\n${j.desc.slice(0, 3500)}\n\nCANDIDATE FACTS:\n${facts.slice(0, 6000)}` }], { json: true, maxTokens: 500 });
         r = extractJson(text);
       } catch { r = quick(j, settings); r.verdict += ' (AI scoring failed for this role.)'; }
     } else r = quick(j, settings);
@@ -67,23 +68,57 @@ export async function scoreJobs(st, keys, settings, ids, onProgress = () => {}) 
   await saveJobs(st, jobs); await logEvent(st, { type: 'score', count: todo.length });
   return todo.length;
 }
+const has = (text, w) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(text); // whole words, so "AI" is not found in "maintain"
 export async function generatePack(st, keys, settings, id) {
   const jobs = await loadJobs(st), j = jobs.find((x) => x.id === id);
   if (!j) throw new Error('Role not found');
   const facts = await st.read('facts.md', ''), base = await st.read('base-cv.md', '');
   if (!facts && !base) throw new Error('Add your facts.md or base CV first (Profile tab).');
-  const ctx = `CANDIDATE FACTS:\n${facts.slice(0, 7000)}\n\nBASE CV:\n${base.slice(0, 7000)}\n\nROLE: ${j.title} at ${j.company} (${j.location})\n${j.desc.slice(0, 4500)}`;
-  const GUARD = ` The role is exactly "${j.title}" at ${j.company}; use that title and name, nothing else. Use only the facts supplied: never invent or change years of experience, numbers, employers, tools or claims.`;
-  const cvP = [{ role: 'system', content: `You tailor a CV to one role.${GUARD} Keep it to two pages of Markdown. Put the most relevant real experience first, mirror the role's key terms only where the candidate truly has them, and drop what does not help. ${WRITING_RULES}` }, { role: 'user', content: ctx + '\n\nWrite the tailored CV now.' }];
-  const clP = [{ role: 'system', content: `You write a one-page cover letter${GUARD} in the candidate's voice for one role. Three short paragraphs: why this role, the two or three most relevant proofs from the facts, a plain close. No flattery of the company. ${WRITING_RULES}` }, { role: 'user', content: ctx + '\n\nWrite the cover letter now.' }];
-  const [cv, cl] = await Promise.all([complete(keys, cvP, { maxTokens: 3000 }), complete(keys, clP, { maxTokens: 1500 })]);
-  const a = humanize(cv.text, { british: settings.british }), b = humanize(cl.text, { british: settings.british });
-  const dir = `applications/${new Date().toISOString().slice(0, 10)}/${slug(j.company + ' ' + j.title)}`;
+  const desc = j.desc || '';
+  // The role comes first: smaller models get a shortened text, and the end is what goes.
+  const ctx = `ROLE: ${j.title} at ${j.company} (${j.location})\n${desc.slice(0, 8000)}\n\nBASE CV:\n${base.slice(0, 12000)}\n\nCANDIDATE FACTS:\n${facts.slice(0, 24000)}`;
+  const GUARD = ` The role is exactly "${j.title}" at ${j.company}. Keep the candidate's own job titles, employers and dates exactly as supplied, and never present the advertised title as one they hold. Use only the facts supplied: never invent or change years of experience, numbers, employers, tools or claims. The facts may hold private notes: follow any writing rules and corrections in them (a later correction wins), but never put reasons for leaving, health, family, salary or notes to self in the output.`;
+  let words = [];
+  if (desc) try {
+    const { text } = await complete(keys, [{ role: 'system', content: 'You read a job advert the way an applicant tracking system does. Reply with JSON only: {"keywords": [up to 20 skills, tools, methods, qualifications and domain terms, each 1 to 4 words, copied exactly as written in the advert, most important first]}. Leave out company names, benefits and soft phrases.' }, { role: 'user', content: `${j.title}\n${desc.slice(0, 8000)}` }], { json: true, maxTokens: 800 });
+    words = [...new Set((extractJson(text).keywords || []).map((w) => String(w).trim()))].filter((w) => w && has(`${j.title} ${desc}`, w)).slice(0, 20);
+  } catch { /* the CV is still written, only without the keyword check */ }
+  const ATS = words.length ? ` The advert's keywords are: ${words.join('; ')}. Use a keyword word for word wherever the supplied facts show that experience, inside a real sentence or the skills list. Leave out every keyword the facts do not support.` : '';
+  const write = (system, ask, maxTokens) => complete(keys, [{ role: 'system', content: `${system} ${WRITING_RULES}` }, { role: 'user', content: `${ctx}\n\n${ask}` }], { maxTokens, timeout: 180000, whole: true });
+  const [cv, cl, ms] = await Promise.all([
+    write(`You tailor a CV to one role.${GUARD}${ATS} Keep it to two pages of Markdown: "# " for the candidate's name, then a contact line, "## " for the standard headings Summary, Experience, Skills, Certifications and Education, "### " for each job and "- " for its points. One column, no tables, no images, no code fences. Put the most relevant real experience first and drop what does not help.`, 'Write the complete tailored CV now.', 4000),
+    write(`You write a one-page cover letter in the candidate's voice for one role.${GUARD}${ATS} Three short paragraphs: why this role, the two or three most relevant proofs from the facts, a plain close. No flattery of the company.`, 'Write the cover letter now.', 1500),
+    write(`You write to the recruiter or hiring manager for one role, in the candidate's voice, to be sent on LinkedIn.${GUARD} Write two texts with a line holding only --- between them, and nothing else. First, a connection note of at most 180 characters that names the role. Second, a message of 70 to 110 words: the role, the two most relevant proofs from the facts, and one simple question or request. Start both with "Hi [Name],". No flattery, no headings.`, 'Write the two texts now.', 800),
+  ]);
+  const clean = (x) => humanize(x.text.replace(/^\s*```\w*\s*\n|\n```\s*$/g, ''), { british: settings.british });
+  const a = clean(cv), b = clean(cl), parts = clean(ms).text.split(/\n\s*-{3,}\s*\n/).map((x) => x.trim());
+  const note = parts.length > 1 ? parts[0] : '', msg = parts.slice(note ? 1 : 0).join('\n\n');
+  const used = words.filter((w) => has(a.text, w) || has(a.text, humanize(w, { british: settings.british }).text.trim())), missing = words.filter((w) => !used.includes(w));
+  const dir = `applications/${new Date().toISOString().slice(0, 10)}/${slug(j.company + ' ' + j.title)}`, odd = [];
   await st.write(`${dir}/cv.md`, a.text); await st.write(`${dir}/cover-letter.md`, b.text);
-  await st.write(`${dir}/role.md`, `# ${j.title}, ${j.company}\n\nApply here: ${j.url}\nLocation: ${j.location}\nPay: ${j.pay}\n\n${j.desc}\n`);
-  j.pack = dir; if (['New', 'To review'].includes(j.status)) j.status = 'Apply';
-  await saveJobs(st, jobs); await logEvent(st, { type: 'pack', id, dir, ai: cv.used });
-  const known = (facts + ' ' + base).toLowerCase(), odd = [];
-  for (const m of new Set(`${a.text} ${b.text}`.toLowerCase().match(/\d+\+?\s*(?:years|yrs)/g) || [])) if (!known.includes(m.replace(/\s+/g, ' ')) && !known.includes(m.replace(/\s+/g, ''))) odd.push(`"${m}" is not in your facts, check it before sending`);
-  return { dir, used: cv.used, warnings: [...new Set([...a.leftover, ...b.leftover, ...odd])] };
+  await st.write(`${dir}/message.md`, `${note ? `CONNECTION NOTE (${note.length} characters)\n\n${note}\n\n\n` : ''}MESSAGE\n\n${msg}\n`);
+  await st.write(`${dir}/role.md`, `# ${j.title}, ${j.company}\n\nApply here: ${j.url}\nLocation: ${j.location}\nPay: ${j.pay}\n\n${words.length ? `Advert keywords in your CV (${used.length} of ${words.length}): ${used.join(', ') || 'none'}\nNot in your CV: ${missing.join(', ') || 'none'}\n\n` : ''}${desc}\n`);
+  odd.push(...await writeDocs(st, dir, a.text, b.text));
+  if (note.length > 200) odd.push(`the connection note is ${note.length} characters, shorten it to 200 for a free LinkedIn account`);
+  await withJobs(st, async () => { // writing takes a minute: read the roles again so a status changed meanwhile is kept
+    const now = await loadJobs(st), t = now.find((x) => x.id === id); if (!t) return;
+    t.pack = dir; if (['New', 'To review'].includes(t.status)) t.status = 'Apply';
+    await saveJobs(st, now);
+  });
+  await logEvent(st, { type: 'pack', id, dir, ai: cv.used });
+  const known = (facts + ' ' + base).toLowerCase();
+  for (const m of new Set(`${a.text} ${b.text} ${note} ${msg}`.toLowerCase().match(/\d+\+?\s*(?:years|yrs)/g) || [])) if (!known.includes(m.replace(/\s+/g, ' ')) && !known.includes(m.replace(/\s+/g, ''))) odd.push(`"${m}" is not in your facts, check it before sending`);
+  return { dir, used: cv.used, keywords: { used, missing }, warnings: [...new Set([...a.leftover, ...b.leftover, ...odd])] };
+}
+// Word files always; PDF files when the desktop app is running, because it does the printing. Returns warnings.
+export async function writeDocs(st, dir, cv, letter) {
+  const who = slug(cv.match(/^#\s+(.+)/m)?.[1] || ''), bad = [];
+  for (const [label, md] of [['CV', cv], ['Cover Letter', letter]]) {
+    const name = `${who} ${label}`.trim();
+    try {
+      await st.write(`${dir}/${name}.docx`, toDocx(md));
+      if (globalThis.suprasutaPdf) await st.write(`${dir}/${name}.pdf`, await globalThis.suprasutaPdf(toHtml(md, name)));
+    } catch (e) { bad.push(`could not save ${name} as Word and PDF (${e.message}). If it is open, close it and try again`); }
+  }
+  return bad;
 }

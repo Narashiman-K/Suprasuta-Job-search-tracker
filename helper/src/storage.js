@@ -8,7 +8,7 @@ export class LocalStorage {
     if (f !== this.root && !f.startsWith(this.root + path.sep)) throw new Error('Path outside the storage folder');
     return f;
   }
-  async read(rel, def = null) { try { return await fs.readFile(this.p(rel), 'utf8'); } catch { return def; } }
+  async read(rel, def = null, raw = false) { try { return await fs.readFile(this.p(rel), raw ? null : 'utf8'); } catch { return def; } }
   async write(rel, data) { const f = this.p(rel); await fs.mkdir(path.dirname(f), { recursive: true }); const tmp = f + '.tmp-' + process.pid; await fs.writeFile(tmp, data); await fs.rename(tmp, f); } // write then rename, so a crash never leaves half a file
   async append(rel, line) { const f = this.p(rel); await fs.mkdir(path.dirname(f), { recursive: true }); await fs.appendFile(f, line); }
   async list(rel = '') { try { return await fs.readdir(this.p(rel)); } catch { return []; } }

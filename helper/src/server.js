@@ -121,7 +121,7 @@ const routes = {
       if (!t) { jb.push(j); map.set(key(j), j); added++; }
       else { const win = (rank[j.status] ?? 0) > (rank[t.status] ?? 0) || ((rank[j.status] ?? 0) === (rank[t.status] ?? 0) && String(j.changed || '') > String(t.changed || '')); if (win) { for (const f of ['status', 'changed', 'note']) if (j[f]) t[f] = j[f]; } for (const f of Object.keys(j)) if (t[f] == null || t[f] === '') t[f] = j[f]; merged++; }
       const tj = map.get(key(j)); const dir = j.pack;
-      if (dir) for (const n of ['cv.md', 'cover-letter.md', 'role.md']) { const x = await A.st.read(`${dir}/${n}`); if (x != null && (await B.st.read(`${dir}/${n}`)) == null) { await B.st.write(`${dir}/${n}`, x); files++; } if (tj && !tj.pack) tj.pack = dir; }
+      if (dir) for (const n of await A.st.list(dir)) { const x = await A.st.read(`${dir}/${n}`, null, true); if (x != null && (await B.st.read(`${dir}/${n}`)) == null) { await B.st.write(`${dir}/${n}`, x); files++; } if (tj && !tj.pack) tj.pack = dir; }
     }
     await saveJobs(B.st, jb); await logEvent(B.st, { type: 'merge', from: A.p.name, added, merged, files });
     for (const n of ['facts.md', 'base-cv.md']) { const x = await A.st.read(n), y = await B.st.read(n); if (x && !y) await B.st.write(n, x); }
