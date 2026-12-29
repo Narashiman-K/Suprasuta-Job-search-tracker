@@ -123,7 +123,8 @@ test('scoring sum: similar work counts, blockers and other professions stay low'
 test('advert details are read from the page data that sites publish for search engines', async () => {
   const { readPosting, plainPosting, loosePosting } = await import('../src/search.js');
   const page = (x) => `<script type="application/ld+json">${JSON.stringify(x)}</script>`, p = { '@type': 'JobPosting', title: 'Delivery &amp; Ops Lead', datePosted: '2026-12-01', description: '&lt;p&gt;Run projects&lt;/p&gt;', jobLocation: [{ address: { addressLocality: 'Pune', addressCountry: 'IN' } }] };
-  assert.deepEqual(readPosting(page({ '@graph': [{ '@type': 'WebPage' }, p] })), { title: 'Delivery & Ops Lead', loc: 'Pune, India', desc: 'Run projects', posted: '2026-12-01' });
+  assert.deepEqual(readPosting(page({ '@graph': [{ '@type': 'WebPage' }, p] })), { company: '', title: 'Delivery & Ops Lead', loc: 'Pune, India', desc: 'Run projects', posted: '2026-12-01' });
+  assert.equal(readPosting(page({ '@type': 'JobPosting', title: 'A', jobLocationType: 'TELECOMMUTE', applicantLocationRequirements: [{ '@type': 'Country', name: 'USA' }] })).loc, 'Remote USA', 'a remote role names the countries it hires from');
   assert.equal(readPosting('<html></html>'), null);
   const plain = plainPosting('<span itemprop="title">Solution Architect II</span><span itemprop="description"><p>Design things</p></span>', 'https://jobs.x.com/job/Pune-Solution-Architect-II-MH-411001/123-en_US/');
   assert.deepEqual([plain.title, plain.loc, plain.desc], ['Solution Architect II', 'Pune Mh', 'Design things']);
@@ -137,6 +138,16 @@ test('one advert under two addresses is one role, and a removed one stays remove
   assert.equal(await addNew(st, [j('c', 'https://jobs.x.com/job/Pune-Delivery-Lead/55-en_US/', 'https://jobs.x.com/job/P/900/')]), 0); assert.deepEqual((await loadJobs(st)).map((x) => x.id), ['b']);
   const s = { titles: ['delivery'] }, m = await searchMemory(st, s); assert.ok(m.known.has('https://jobs.x.com/job/P/900/')); m.unfit.add('u'); await m.save();
   assert.ok((await searchMemory(st, s)).unfit.has('u')); assert.ok(!(await searchMemory(st, { titles: ['x'] })).unfit.has('u'));
+});
+test('remote job sites: only roles open to the user, and no repeats of roles from company sites', async () => {
+  const { makeFilter, openTo, tiedElsewhere } = await import('../src/search.js'), { addNew } = await import('../src/core.js'), s = { titles: [], locations: ['India'], allowRemote: true }, f = makeFilter(s);
+  for (const l of ['Anywhere in the World', 'Worldwide', 'Asia', 'Europe, LATAM, APAC, the U.S., Canada', 'Pune', '']) assert.ok(openTo(l, f, s), l);
+  for (const l of ['USA', 'Latin America', 'Time zone: CET (+/- 3 hours)', 'Anywhere in PT, MT, CT, ET in the United States', 'Southeast Asia']) assert.ok(!openTo(l, f, s), l);
+  const near = { ...s, allowRemote: false }; assert.ok(!openTo('Worldwide', makeFilter(near), near));
+  for (const [t, d] of [['Success Manager, Singapore', ''], ['Engineer', 'This position is open to candidates residing in the US except Alaska'], ['Engineer', 'This role will be remote, and based in Australia'], ['Engineer', 'Headquarters: Remote - US']]) assert.ok(tiedElsewhere(t, d, f), t + d);
+  for (const [t, d] of [['Engineer', 'You will help us grow. We are based in Germany.'], ['Engineer', 'Candidates must be based in India or Canada'], ['Engineer (India)', 'Remote, US']]) assert.ok(!tiedElsewhere(t, d, f), t + d);
+  const files = {}, st = { read: async (p, d) => files[p] ?? d, write: async (p, x) => { files[p] = x; }, append: async () => {} }, j = (id, source, title = 'Delivery Lead') => ({ id, company: 'X', title, url: 'https://x/' + id, desc: 'd', source });
+  assert.equal(await addNew(st, [j('1', 'company site'), j('2', 'company site'), j('3', 'Remotely', 'Delivery lead'), j('4', 'Remotely', 'Other')]), 3);
 });
 test('a damaged roles file is reported, never overwritten', async () => {
   await fs.writeFile(path.join(A, 'data/jobs.json'), '{ broken');

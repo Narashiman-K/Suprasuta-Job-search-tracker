@@ -74,7 +74,8 @@ export function readPosting(html) {
     let d; try { d = JSON.parse(raw.replace(/[\u0000-\u001f]/g, ' ')); } catch { continue; }
     const p = [d, ...(Array.isArray(d) ? d : []), ...(d?.['@graph'] || [])].find((x) => [].concat(x?.['@type'] || []).includes('JobPosting')); if (!p) continue;
     const loc = [].concat(p.jobLocation || []).map((l) => { const a = l?.address || {}; if (typeof a === 'string') return a; const c = a.addressCountry?.name || a.addressCountry || ''; return [a.addressLocality, a.addressRegion, COUNTRY[String(c).toUpperCase()] || c].filter((x) => x && typeof x === 'string').join(', '); }).filter(Boolean).slice(0, 12).join('; ');
-    return { title: strip(p.title || p.name), loc: loc || (p.jobLocationType === 'TELECOMMUTE' ? 'Remote' : ''), desc: strip(strip(p.description)), posted: day(p.datePosted) };
+    const from = [].concat(p.applicantLocationRequirements || []).map((l) => l?.name?.name || l?.name || l?.address?.addressCountry).filter((x) => typeof x === 'string').map((x) => COUNTRY[x.toUpperCase()] || x).join(', '); // the countries a remote role hires from
+    return { company: strip(p.hiringOrganization?.name), title: strip(p.title || p.name), loc: loc || (p.jobLocationType === 'TELECOMMUTE' ? `Remote ${from}`.trim() : ''), desc: strip(strip(p.description)), posted: day(p.datePosted) };
   }
   return null;
 }
@@ -97,7 +98,7 @@ const jobPage = async (u) => jobText((await tget(u)) || '');
 const at = (...x) => x.filter((v) => v && typeof v === 'string').join(', ');
 const pick = (o, path) => path.split('.').reduce((x, k) => x?.[k], o);
 const LIST = {
-  rss: async (slug) => (await tget(slug))?.split('<item>').slice(1).map((x) => { const v = (t) => strip(strip(x.match(new RegExp(`<${t}>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${t}>`))?.[1])); return { title: v('title').replace(/\s*\([^()]*\)$/, ''), loc: v('g:location').replace(/\bIN\b(?=,|$)/, 'India'), url: v('link'), desc: v('description') }; }),
+  rss: async (slug) => rssItems(await tget(slug))?.map((v) => ({ title: v('title').replace(/\s*\([^()]*\)$/, ''), loc: v('g:location').replace(/\bIN\b(?=,|$)/, 'India'), url: v('link'), desc: v('description') })),
   feed: async (slug, m) => { const d = await jget(slug); return d && (m.list ? pick(d, m.list) : d)?.map((p) => ({ title: pick(p, m.title), loc: m.loc.split(',').map((k) => [].concat(pick(p, k) ?? k).join(', ')).join(', '), url: m.url.replace(/\{(.+?)\}/g, (_, k) => pick(p, k)), desc: strip(pick(p, m.desc)) })); }, // a company's own public job list, its field names are in watchlist.json
   keka: async (slug) => (await jget(`https://${slug}.keka.com/careers/api/jobs/default/active`))?.map((p) => ({ title: p.title, loc: (p.jobLocations || []).map((l) => at(l.city || l.name, l.countryName)).join('; '), url: `https://${slug}.keka.com/careers/jobdetails/${p.id}`, desc: strip(p.description), posted: day(p.publishedOn) })),
   zoho: async (slug) => { // slug: host/page. Reads the public /jobs pages, robots.txt disallows the list address behind them
@@ -140,13 +141,50 @@ const QUERY = {
   amazon: async (slug, term, place) => (await jget(`https://www.amazon.jobs/en/search.json?base_query=${q(term)}&loc_query=${q(place)}&result_limit=100&offset=0`))?.jobs?.map((p) => ({ title: p.title, loc: p.normalized_location, url: `https://www.amazon.jobs${p.job_path}`, posted: day(p.posted_date), check: true, desc: async () => [p.description, p.basic_qualifications, p.preferred_qualifications].join('\n') })),
   ibm: async (slug, term, place) => (await jpost('https://www-api.ibm.com/search/api/v2', { appId: 'careers', scopes: ['careers2'], query: { bool: { must: [{ simple_query_string: { query: term, fields: ['title'] } }] } }, post_filter: { term: { field_keyword_05: place } }, size: 50, _source: ['title', 'url', 'description', 'field_keyword_19'] }))?.hits?.hits?.map(({ _source: p }) => ({ title: p.title, loc: `${p.field_keyword_19}, ${place}`, url: p.url, desc: async () => `${p.description}\n(IBM gives only this summary. Open the advert for the full text.)` })),
 };
-async function remoteBoards(f) {
-  const out = [];
-  const ro = await jget('https://remoteok.com/api');
-  for (const p of Array.isArray(ro) ? ro.slice(1) : []) if (p.position && f.title(p.position) && !BAD_LOC.test(p.location || '')) out.push(J(p.company, p.position, p.location || 'Remote', p.url || p.apply_url, 'RemoteOK', p.salary_min ? `${p.salary_min}-${p.salary_max} USD` : '', p.description, p.date?.slice(0, 10)));
-  const rm = await jget('https://remotive.com/api/remote-jobs?limit=200');
-  for (const p of rm?.jobs || []) if (f.title(p.title) && !BAD_LOC.test(p.candidate_required_location || '')) out.push(J(p.company_name, p.title, p.candidate_required_location || 'Remote', p.url, 'Remotive', p.salary, p.description, p.publication_date?.slice(0, 10)));
-  return out;
+// Is a remote role open to the user? Boards name the places they hire from, and a list may hold a region instead of the country.
+export function openTo(loc, f, settings) {
+  if (f.loc(loc)) return true; if (!settings.allowRemote) return false;
+  if (!loc) return true;
+  const asia = (settings.locations || []).some((l) => /^\s*india\s*$/i.test(l)) && /\b(asia|apac)\b/i.test(loc) && !/\b(southeast|south-east|east) asia\b|exclud\w* india/i.test(loc);
+  return asia || (/worldwide|anywhere|global/i.test(loc) && !BAD_LOC.test(loc));
+}
+// Boards often say "anywhere" for a role whose own text names one country. Case matters here: "US" is a place, "us" is not.
+const ELSEWHERE = new RegExp(`\\b(US|USA|EST|CST|PST)\\b|\\bU\\.S\\.|\\b(${BAD_LOC.source.replace(/^\\b\(us\|usa\||\)\\b$/g, '').split('|').filter((x) => !/^(apac|asia)$/.test(x)).map((x) => (x.length < 5 ? x.toUpperCase() : x.replace(/(^| )[a-z]/g, (c) => c.toUpperCase()))).join('|')})\\b`);
+export function tiedElsewhere(title, desc, f) {
+  if (f.loc(title)) return false;
+  if (ELSEWHERE.test(title) || /\b(MEA|(east|west) coast)\b/i.test(title)) return true;
+  const text = strip(strip(desc)).replace(/\s+/g, ' '); if (f.loc(text.replace(/\b(remote|anywhere|worldwide|global)\b/gi, ''))) return false;
+  return /\bRemote[ ,(-]+(US|USA|United States)\b/.test(text) || [...text.matchAll(/\bBased in [^.!?]{0,40}/g)].some((m) => ELSEWHERE.test(m[0])) || [...text.matchAll(/(candidates?|applicants?|you|must|need to|required to|(?:role|position)[^.!?]{0,40}) (?:[a-z]+ ){0,3}(based|located|resid(?:e|ing)|liv(?:e|ing)|authori[sz]ed to work|eligible to work|right to work)\b[^.!?]{0,70}/gi)].some((m) => ELSEWHERE.test(m[0]));
+}
+const rssItems = (t) => t?.split('<item>').slice(1).map((x) => (k) => strip(strip(x.match(new RegExp(`<${k}>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${k}>`))?.[1])));
+const WWR = ['customer-support', 'sales-and-marketing', 'management-and-finance', 'product', 'full-stack-programming', 'back-end-programming', 'front-end-programming', 'programming', 'devops-sysadmin', 'design'].map((c) => `remote-${c}-jobs`).concat('all-other-remote-jobs');
+// Public feeds these boards publish for reuse. Their terms ask for a link back and the name of the board, so both stay on the role.
+export const BOARDS = {
+  RemoteOK: async () => { const d = await jget('https://remoteok.com/api'); return Array.isArray(d) ? d.slice(1).filter((p) => p.position).map((p) => [p.company, p.position, p.location, p.url || p.apply_url, p.salary_min ? `${p.salary_min}-${p.salary_max} USD` : '', p.description, day(p.date)]) : null; },
+  Remotive: async () => (await jget('https://remotive.com/api/remote-jobs'))?.jobs?.map((p) => [p.company_name, p.title, p.candidate_required_location, p.url, p.salary, p.description, day(p.publication_date)]),
+  'Working Nomads': async () => (await jget('https://www.workingnomads.com/api/exposed_jobs/'))?.map((p) => [p.company_name, p.title, p.location, p.url, '', p.description, day(p.pub_date)]),
+  'We Work Remotely': async () => {
+    const out = []; let ok = false;
+    for (const c of WWR) { const list = rssItems(await tget(`https://weworkremotely.com/categories/${c}.rss`)); if (list) ok = true; for (const v of list || []) { const [, company, title] = v('title').match(/^(.+?):\s+(.+)$/s) || ['', 'We Work Remotely', v('title')]; out.push([company, title, v('region').replace(/ Only$/, ''), v('guid'), '', v('description'), day(v('pubDate'))]); } }
+    return ok ? out : null;
+  },
+  'Authentic Jobs': async (f) => { // about 80 roles, listed in its sitemap. Opens only those whose address fits the job titles
+    const t = await tget('https://authenticjobs.com/job-sitemap.xml'), out = [];
+    for (const [, u] of t?.matchAll(/<loc>([^<]*\/job\/[^<]*)/g) || []) if (f.title(words(u))) { const p = await advert(u); if (p) out.push([p.company, p.title, p.loc, u, '', p.desc, p.posted]); }
+    return t && out;
+  },
+  // shortcut: the newest 6,000 of about 74,000 roles (four days or so), the site has no search by title. Raise it if daily searches start to miss roles.
+  Remotely: async () => {
+    const out = [];
+    for (let at = 0; at < 6000; at += 100) { const d = await jget(`https://tryremotely.com/api/v1/job-listings?limit=100&offset=${at}`); if (!d?.jobs) { if (at) break; return null; } if (!d.jobs.length) break;
+      for (const p of d.jobs) { const places = (p.locations || []).filter((l) => p.workModel === 'Remote' || !/worldwide/i.test(l)).join(', '); if (places || p.workModel === 'Remote') out.push([p.companyName, p.title, places, p.guid, p.minSalary ? `${p.minSalary}-${p.maxSalary} ${p.currency}` : '', p.description, day(p.pubDate * 1000)]); } }
+    return out;
+  },
+};
+export async function remoteBoards(f, settings) {
+  const jobs = [], failed = [], own = new Set(WATCH.map((w) => w.company.toLowerCase())); // these companies are read on their own sites, which name the real place
+  await Promise.all(Object.entries(BOARDS).map(async ([name, read]) => { try { for (const [company, title, loc, url, pay, desc, posted] of must(await read(f))) if (title && url && f.title(title) && !own.has(String(company).trim().toLowerCase()) && openTo(loc, f, settings) && (f.loc(String(loc).replace(/remote|anywhere|worldwide|global/gi, '')) || !tiedElsewhere(title, desc, f))) jobs.push(J(company, title, loc || 'Remote', url, name, pay, desc, posted)); } catch { failed.push(name); } }));
+  return { jobs, failed };
 }
 // onProgress({done,total,note}) keeps the screen live. Returns { jobs, failed }: the caller skips roles it already has, failed names the companies that did not answer.
 export async function runSearch(settings, onProgress = () => {}) {
@@ -159,7 +197,7 @@ export async function runSearch(settings, onProgress = () => {}) {
   const tick = (note) => onProgress({ done: ++done, total, note });
   let next = 0; // 8 at a time, so one slow company does not hold up the rest
   await Promise.all(Array.from({ length: 8 }, async () => { while (next < lists.length) { const w = lists[next++]; try { jobs.push(...await board(w, f, terms, places, settings)); } catch { failed.push(w.company); } tick(w.company); } }));
-  try { jobs.push(...await remoteBoards(f)); } catch {} tick('Remote boards');
+  const remote = await remoteBoards(f, settings); jobs.push(...remote.jobs); failed.push(...remote.failed); tick('Remote job sites');
   const uniq = new Map(); for (const j of jobs) uniq.set(j.id, j);
   return { jobs: [...uniq.values()].filter((j) => j.desc.length > 150), failed };
 }

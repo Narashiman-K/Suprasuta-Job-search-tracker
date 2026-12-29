@@ -64,7 +64,8 @@ export const addNew = (st, found) => withJobs(st, async () => {
   const jobs = await loadJobs(st), gone = await loadRemoved(st), have = new Map([...gone, ...jobs].map((j) => [sameJob(j), j])), ids = new Set([...gone, ...jobs].map((j) => j.id));
   let learnt = false; for (const j of found) { const old = have.get(sameJob(j)); if (j.src && old && !old.src) { old.src = j.src; learnt ||= gone.includes(old); } } // lets the next search skip adverts it already read
   if (learnt) await saveRemoved(st, gone);
-  const fresh = found.filter((j) => !have.has(sameJob(j)) && !ids.has(j.id)).map((j) => ({ ...j, status: 'New', score: null, found: new Date().toISOString().slice(0, 10) }));
+  const name = (j) => `${j.company}|${j.title}`.toLowerCase().replace(/[^\p{L}\p{N}|]+/gu, ' ').trim(), names = new Set([...gone, ...jobs].map(name)); // a job board repeats roles from company sites and other boards
+  const fresh = found.filter((j) => { if (have.has(sameJob(j)) || ids.has(j.id) || (j.source && j.source !== 'company site' && names.has(name(j)))) return false; names.add(name(j)); return true; }).map((j) => ({ ...j, status: 'New', score: null, found: new Date().toISOString().slice(0, 10) }));
   await saveJobs(st, [...fresh, ...jobs]);
   await logEvent(st, { type: 'search', added: fresh.length });
   return fresh.length;
